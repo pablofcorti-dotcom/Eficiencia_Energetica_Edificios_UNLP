@@ -194,9 +194,21 @@ def _normalizar_columnas(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _normalizar_texto_clave(texto: str) -> str:
+    t = _quitar_acentos(str(texto).lower().strip())
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+MAPA_NOMBRE_A_ID = {
+    _normalizar_texto_clave(nombre): dep_id
+    for dep_id, nombre in NOMBRES_FACULTADES.items()
+}
+
+
 def _normalizar_nombre_archivo(nombre: str) -> str:
     n = _quitar_acentos(nombre.lower().strip())
-    return re.sub(r"[^a-z0-9.]+", "", n)
+    n = re.sub(r"\.csv$", "", n)
+    return re.sub(r"[^a-z0-9]+", "", n)
 
 
 def _buscar_ruta_archivo(base_dir: str, nombre_objetivo: str) -> str | None:
@@ -205,8 +217,12 @@ def _buscar_ruta_archivo(base_dir: str, nombre_objetivo: str) -> str | None:
         return ruta_directa
 
     objetivo_norm = _normalizar_nombre_archivo(nombre_objetivo)
-    candidatos = glob.glob(os.path.join(base_dir, "**", "*.csv"), recursive=True)
-    candidatos += glob.glob(os.path.join(base_dir, "**", "*.CSV"), recursive=True)
+    candidatos = [
+        p
+        for p in glob.glob(os.path.join(base_dir, "**", "*"), recursive=True)
+        if os.path.isfile(p)
+        and not os.path.basename(p).lower().endswith((".py", ".md", ".txt", ".json", ".png", ".jpg", ".jpeg"))
+    ]
 
     for ruta in sorted(set(candidatos)):
         if _normalizar_nombre_archivo(os.path.basename(ruta)) == objetivo_norm:
@@ -265,6 +281,13 @@ def _resolver_columna(
     return None
 
 
+def _resolver_id_dependencia(serie: pd.Series) -> pd.Series:
+    num = a_numero(serie)
+    texto_norm = serie.astype(str).map(_normalizar_texto_clave)
+    mapeado = texto_norm.map(MAPA_NOMBRE_A_ID)
+    return num.fillna(mapeado)
+
+
 def preparar_datos(
     df_consumo: pd.DataFrame,
     df_intermedia: pd.DataFrame,
@@ -321,7 +344,7 @@ def preparar_datos(
 
     df_c["_medidor_clave"] = a_numero(df_c[med_c])
     df_i["_medidor_clave"] = a_numero(df_i[med_i])
-    df_i["_dep_id"] = a_numero(df_i[dep_i])
+    df_i["_dep_id"] = _resolver_id_dependencia(df_i[dep_i])
 
     cob_col = _resolver_columna(
         df_i,
@@ -399,7 +422,7 @@ def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
             serie_fecha = serie_fecha.fillna(fechas_fin)
         df_o["ano"] = serie_fecha.dt.year
 
-    df_o["id_dependencias"] = a_numero(df_o[dep_col])
+    df_o["id_dependencias"] = _resolver_id_dependencia(df_o[dep_col])
     df_o = df_o.dropna(subset=["id_dependencias", "ano"]).copy()
     df_o["id_dependencias"] = df_o["id_dependencias"].astype(int)
     df_o["ano"] = df_o["ano"].astype(int)
@@ -444,7 +467,7 @@ def _preparar_construcciones(df_construcciones: pd.DataFrame) -> pd.DataFrame:
     if not dep_col:
         return pd.DataFrame(columns=["id_dependencias", "facultad", "cantidad_construcciones"])
 
-    df_c["id_dependencias"] = a_numero(df_c[dep_col])
+    df_c["id_dependencias"] = _resolver_id_dependencia(df_c[dep_col])
     df_c = df_c.dropna(subset=["id_dependencias"]).copy()
     df_c["id_dependencias"] = df_c["id_dependencias"].astype(int)
     df_c = df_c[df_c["id_dependencias"].between(3001, 3017)].copy()
@@ -468,7 +491,7 @@ def _preparar_construcciones(df_construcciones: pd.DataFrame) -> pd.DataFrame:
     else:
         col_id_const = _resolver_columna(
             df_c,
-            ["idconstruccion", "id_construccion", "idconstrucciones", "id"],
+            ["idconstrucciones", "idconstruccion", "id_construccion", "id"],
             subcadenas=["construc"],
         )
         if col_id_const:
@@ -898,8 +921,8 @@ if opcion == "Inicio & KPIs":
             <div class="kpi-card">
                 <div class="kpi-card-title">📊 Indicadores Eficiencia (m²)</div>
                 <div class="kpi-card-desc">
-                    Consultá los indicadores específicos en kWh/m² cubierto y kWh/Estudiante junto
-                    con la ocupación de grado, posgrado y trabajadores.
+                    Consultá los indicadores específicos en kWh/m² cubierto y kWh/Estudiante
+                    por facultad.
                 </div>
             </div>
             """,
@@ -1132,23 +1155,6 @@ elif opcion == "Indicadores Eficiencia (m²)":
             )
             fig_cap = aplicar_estilo_grafico(fig_cap, es_barras_horizontales=True)
             st.plotly_chart(fig_cap, use_container_width=True)
-
-            st.caption("Detalle de ocupación (Estudiantes de Grado, Posgrado y Trabajadores):")
-            st.dataframe(
-                df_per_cap[
-                    [
-                        "facultad",
-                        "ano",
-                        "estudiantes_grado",
-                        "estudiantes_posgrado",
-                        "trabajadores",
-                        "estudiantes_total",
-                        "kwh_estudiante",
-                    ]
-                ].sort_values(["ano", "facultad"]),
-                use_container_width=True,
-                hide_index=True,
-            )
 
 elif opcion == "Cantidad de Construcciones":
     st.subheader("🏗️ Cantidad de Construcciones por Dependencia")
