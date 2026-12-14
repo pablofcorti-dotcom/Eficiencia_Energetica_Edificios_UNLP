@@ -1,3 +1,4 @@
+import glob
 import os
 import re
 import unicodedata
@@ -139,14 +140,34 @@ def _normalizar_columnas(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _normalizar_nombre_archivo(nombre: str) -> str:
+    n = _quitar_acentos(nombre.lower().strip())
+    return re.sub(r"[^a-z0-9.]+", "", n)
+
+
+def _buscar_ruta_archivo(base_dir: str, nombre_objetivo: str) -> str | None:
+    ruta_directa = os.path.join(base_dir, nombre_objetivo)
+    if os.path.isfile(ruta_directa):
+        return ruta_directa
+
+    objetivo_norm = _normalizar_nombre_archivo(nombre_objetivo)
+    candidatos = glob.glob(os.path.join(base_dir, "**", "*.csv"), recursive=True)
+    candidatos += glob.glob(os.path.join(base_dir, "**", "*.CSV"), recursive=True)
+
+    for ruta in sorted(set(candidatos)):
+        if _normalizar_nombre_archivo(os.path.basename(ruta)) == objetivo_norm:
+            return ruta
+    return None
+
+
 @st.cache_data(show_spinner="Cargando CSV del repositorio...")
 def cargar_csvs_locales(_cache_bust: int = 0) -> dict[str, pd.DataFrame]:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     mapeo: dict[str, pd.DataFrame] = {}
 
     for clave, nombre_archivo in ARCHIVOS_CSV.items():
-        ruta = os.path.join(base_dir, nombre_archivo)
-        if os.path.isfile(ruta):
+        ruta = _buscar_ruta_archivo(base_dir, nombre_archivo)
+        if ruta and os.path.isfile(ruta):
             df = _normalizar_columnas(_leer_csv_seguro(ruta)).dropna(how="all")
             mapeo[clave] = df
 
@@ -296,41 +317,67 @@ def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
         ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
         subcadenas=["dependenc"],
     )
-    anio_col = _resolver_columna(df_o, ["ano", "anio", "ao"], subcadenas=["ano"])
+    if not dep_col:
+        return pd.DataFrame(
+            columns=[
+                "id_dependencias",
+                "ano",
+                "estudiantes_grado",
+                "estudiantes_posgrado",
+                "estudiantes_pregrado",
+                "estudiantes_total",
+                "trabajadores",
+                "ocupacion_total",
+            ]
+        )
 
-    if not dep_col or not anio_col:
-        return pd.DataFrame(columns=["id_dependencias", "ano", "estudiantes_total"])
+    anio_col = _resolver_columna(df_o, ["ano", "anio", "ao"])
+    if anio_col:
+        df_o["ano"] = a_numero(df_o[anio_col])
+    else:
+        fecha_ini_col = _resolver_columna(df_o, ["fechainicio", "fecha_inicio", "inicio"])
+        fecha_fin_col = _resolver_columna(df_o, ["fechafin", "fecha_fin", "fin"])
+        serie_fecha = pd.Series(pd.NaT, index=df_o.index)
+        if fecha_ini_col:
+            serie_fecha = pd.to_datetime(df_o[fecha_ini_col], dayfirst=True, errors="coerce")
+        if fecha_fin_col:
+            fechas_fin = pd.to_datetime(df_o[fecha_fin_col], dayfirst=True, errors="coerce")
+            serie_fecha = serie_fecha.fillna(fechas_fin)
+        df_o["ano"] = serie_fecha.dt.year
 
     df_o["id_dependencias"] = a_numero(df_o[dep_col])
-    df_o["ano"] = a_numero(df_o[anio_col])
     df_o = df_o.dropna(subset=["id_dependencias", "ano"]).copy()
     df_o["id_dependencias"] = df_o["id_dependencias"].astype(int)
     df_o["ano"] = df_o["ano"].astype(int)
     df_o = df_o[df_o["id_dependencias"].between(3001, 3017)].copy()
 
-    col_est_total = _resolver_columna(
-        df_o,
-        ["estudiantes", "totalestudiantes", "estudiantes totales", "total_estudiantes"],
-    )
-    cols_est_partes = [
-        c for c in df_o.columns
-        if ("estudiant" in c or "grado" in c or "posgrado" in c or "pregrado" in c)
-        and c != col_est_total
-    ]
+    col_grado = _resolver_columna(df_o, ["estudiantesgrado", "grado"])
+    col_posgrado = _resolver_columna(df_o, ["estudiantesposgrado", "posgrado"])
+    col_pregrado = _resolver_columna(df_o, ["estudiantespregrado", "pregrado"])
+    col_trab = _resolver_columna(df_o, ["trabajadores", "personal", "nodocentes", "docentes"])
 
-    if col_est_total:
-        df_o["estudiantes_total"] = a_numero(df_o[col_est_total], default=0.0)
-    elif cols_est_partes:
-        df_o["estudiantes_total"] = 0.0
-        for c in cols_est_partes:
-            df_o["estudiantes_total"] += a_numero(df_o[c], default=0.0)
-    else:
-        return pd.DataFrame(columns=["id_dependencias", "ano", "estudiantes_total"])
+    df_o["estudiantes_grado"] = a_numero(df_o[col_grado], default=0.0) if col_grado else 0.0
+    df_o["estudiantes_posgrado"] = a_numero(df_o[col_posgrado], default=0.0) if col_posgrado else 0.0
+    df_o["estudiantes_pregrado"] = a_numero(df_o[col_pregrado], default=0.0) if col_pregrado else 0.0
+    df_o["trabajadores"] = a_numero(df_o[col_trab], default=0.0) if col_trab else 0.0
 
-    return (
-        df_o.groupby(["id_dependencias", "ano"], as_index=False)["estudiantes_total"]
-        .sum()
+    df_o["estudiantes_total"] = (
+        df_o["estudiantes_grado"]
+        + df_o["estudiantes_posgrado"]
+        + df_o["estudiantes_pregrado"]
     )
+    df_o["ocupacion_total"] = df_o["estudiantes_total"] + df_o["trabajadores"]
+
+    return df_o.groupby(["id_dependencias", "ano"], as_index=False)[
+        [
+            "estudiantes_grado",
+            "estudiantes_posgrado",
+            "estudiantes_pregrado",
+            "estudiantes_total",
+            "trabajadores",
+            "ocupacion_total",
+        ]
+    ].sum()
 
 
 def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False):
@@ -818,3 +865,20 @@ elif opcion == "Indicadores Eficiencia (m²)":
             )
             fig_cap = aplicar_estilo_grafico(fig_cap, es_barras_horizontales=True)
             st.plotly_chart(fig_cap, use_container_width=True)
+
+            st.caption("Detalle de ocupación (Estudiantes de Grado, Posgrado y Trabajadores):")
+            st.dataframe(
+                df_per_cap[
+                    [
+                        "facultad",
+                        "ano",
+                        "estudiantes_grado",
+                        "estudiantes_posgrado",
+                        "trabajadores",
+                        "estudiantes_total",
+                        "kwh_estudiante",
+                    ]
+                ].sort_values(["ano", "facultad"]),
+                use_container_width=True,
+                hide_index=True,
+            )
