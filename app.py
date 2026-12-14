@@ -451,7 +451,13 @@ def _preparar_construcciones(df_construcciones: pd.DataFrame) -> pd.DataFrame:
 
     col_cant = _resolver_columna(
         df_c,
-        ["cantidadconstrucciones", "cantidad_construcciones", "cantconstrucciones", "construcciones", "cantidad"],
+        [
+            "cantidadconstrucciones",
+            "cantidad_construcciones",
+            "cantconstrucciones",
+            "construcciones",
+            "cantidad",
+        ],
     )
     if col_cant:
         df_c["cantidad_construcciones"] = a_numero(df_c[col_cant], default=0.0)
@@ -767,6 +773,7 @@ opcion = st.sidebar.radio(
         "Consumo Eléctrico",
         "Consumo de Gas",
         "Indicadores Eficiencia (m²)",
+        "Cantidad de Construcciones",
     ],
 )
 
@@ -856,7 +863,7 @@ if opcion == "Inicio & KPIs":
     st.divider()
     st.subheader("🧭 Guías de Exploración")
 
-    c_a, c_b, c_c = st.columns(3)
+    c_a, c_b = st.columns(2)
     with c_a:
         st.markdown(
             """
@@ -883,6 +890,8 @@ if opcion == "Inicio & KPIs":
             """,
             unsafe_allow_html=True,
         )
+
+    c_c, c_d = st.columns(2)
     with c_c:
         st.markdown(
             """
@@ -890,7 +899,20 @@ if opcion == "Inicio & KPIs":
                 <div class="kpi-card-title">📊 Indicadores Eficiencia (m²)</div>
                 <div class="kpi-card-desc">
                     Consultá los indicadores específicos en kWh/m² cubierto y kWh/Estudiante junto
-                    con la ocupación y cantidad de construcciones.
+                    con la ocupación de grado, posgrado y trabajadores.
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c_d:
+        st.markdown(
+            """
+            <div class="kpi-card">
+                <div class="kpi-card-title">🏗️ Cantidad de Construcciones</div>
+                <div class="kpi-card-desc">
+                    Revisá cuántas construcciones registra cada dependencia (códigos 3001–3017)
+                    a partir de 03.Construcciones.csv.
                 </div>
             </div>
             """,
@@ -1128,7 +1150,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
                 hide_index=True,
             )
 
-    st.divider()
+elif opcion == "Cantidad de Construcciones":
     st.subheader("🏗️ Cantidad de Construcciones por Dependencia")
 
     if df_const_raw is None or df_const_raw.empty:
