@@ -70,6 +70,34 @@ st.markdown(
             background-color: #0E1117;
             color: #FAFAFA;
         }
+        .block-container {
+            padding-top: 1.5rem;
+            padding-bottom: 2rem;
+            padding-left: 1.5rem;
+            padding-right: 1.5rem;
+        }
+        @media (max-width: 768px) {
+            .block-container {
+                padding-top: 1rem;
+                padding-bottom: 1.5rem;
+                padding-left: 0.75rem;
+                padding-right: 0.75rem;
+            }
+            h1 {
+                font-size: 1.55rem !important;
+                line-height: 1.25 !important;
+            }
+            h2, h3, .stSubheader {
+                font-size: 1.15rem !important;
+                line-height: 1.3 !important;
+            }
+            [data-testid="stMetricValue"] {
+                font-size: 1.35rem !important;
+            }
+            .stPlotlyChart {
+                min-height: 320px;
+            }
+        }
     </style>
     """,
     unsafe_allow_html=True,
@@ -260,13 +288,194 @@ def preparar_datos(
     return df
 
 
-def aplicar_fondo_negro(fig):
+def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False):
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#0E1117",
         plot_bgcolor="#0E1117",
+        autosize=True,
+        margin=dict(
+            l=10,
+            r=15,
+            t=55,
+            b=45,
+        ),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="left",
+            x=0,
+            font=dict(size=11),
+        ),
     )
+    if es_barras_horizontales:
+        fig.update_layout(height=520)
+    else:
+        fig.update_layout(height=380)
     return fig
+
+
+def render_vista_consumo(
+    df_raw: pd.DataFrame,
+    df_int: pd.DataFrame,
+    col_consumo: str,
+    col_medidor: str,
+    titulo_seccion: str,
+    unidad: str,
+    etiqueta_sin_datos: str,
+):
+    st.subheader(titulo_seccion)
+    try:
+        df_prep = preparar_datos(
+            df_raw,
+            df_int,
+            col_consumo=col_consumo,
+            col_medidor=col_medidor,
+        )
+    except KeyError as e:
+        st.error(str(e))
+        st.stop()
+
+    if df_prep.empty:
+        st.warning(etiqueta_sin_datos)
+        st.stop()
+
+    anios_disponibles = sorted(a for a in df_prep["ano"].unique() if a in ANIOS_OBJETIVO)
+    if not anios_disponibles:
+        st.warning(
+            f"No hay datos para {ANIOS_OBJETIVO}. "
+            f"Años hallados: {sorted(df_prep['ano'].unique())}"
+        )
+        st.stop()
+
+    anios_barras_sel = st.multiselect(
+        "Selecciona uno o más años para el diagrama de barras:",
+        options=anios_disponibles,
+        default=anios_disponibles,
+        key=f"barras_anios_{col_consumo}",
+    )
+
+    if anios_barras_sel:
+        df_barras = df_prep[df_prep["ano"].isin(anios_barras_sel)].copy()
+        df_agrupado = (
+            df_barras.groupby(["facultad", "ano"], as_index=False)["consumo_ajustado"]
+            .sum()
+        )
+        orden_facultades = (
+            df_agrupado.groupby("facultad")["consumo_ajustado"]
+            .sum()
+            .sort_values(ascending=True)
+            .index.tolist()
+        )
+        df_agrupado["ano_str"] = df_agrupado["ano"].astype(str)
+        anios_txt = ", ".join(str(a) for a in sorted(anios_barras_sel))
+
+        if len(anios_barras_sel) > 1:
+            fig_bar = px.bar(
+                df_agrupado,
+                x="consumo_ajustado",
+                y="facultad",
+                color="ano_str",
+                barmode="group",
+                orientation="h",
+                category_orders={
+                    "facultad": orden_facultades,
+                    "ano_str": [str(a) for a in sorted(anios_barras_sel)],
+                },
+                title=f"Consumo Ajustado por Facultad ({anios_txt})",
+                labels={
+                    "consumo_ajustado": f"Consumo Ajustado ({unidad})",
+                    "facultad": "Facultad",
+                    "ano_str": "Año",
+                },
+                color_discrete_sequence=[AZUL_MARINO, "#3B82C4"],
+            )
+            fig_bar.update_layout(showlegend=True)
+        else:
+            fig_bar = px.bar(
+                df_agrupado,
+                x="consumo_ajustado",
+                y="facultad",
+                orientation="h",
+                category_orders={"facultad": orden_facultades},
+                title=f"Consumo Ajustado por Facultad ({anios_txt})",
+                labels={
+                    "consumo_ajustado": f"Consumo Ajustado ({unidad})",
+                    "facultad": "Facultad",
+                },
+                color_discrete_sequence=[AZUL_MARINO],
+            )
+            fig_bar.update_layout(showlegend=False)
+
+        fig_bar = aplicar_estilo_grafico(fig_bar, es_barras_horizontales=True)
+        st.plotly_chart(fig_bar, use_container_width=True)
+    else:
+        st.info("Seleccioná al menos un año para mostrar el diagrama de barras.")
+
+    st.divider()
+
+    if "mes" in df_prep.columns and (df_prep["mes"] > 0).any():
+        df_mes_base = df_prep[
+            (df_prep["mes"] > 0) & (df_prep["ano"].isin(anios_disponibles))
+        ]
+        facultades_mes = sorted(df_mes_base["facultad"].dropna().unique())
+
+        col_f, col_a = st.columns([2, 1])
+        with col_f:
+            facultades_sel = st.multiselect(
+                "Selecciona una o varias facultades para el consumo mensual:",
+                options=facultades_mes,
+                default=[facultades_mes[0]] if facultades_mes else [],
+                key=f"lineas_fac_{col_consumo}",
+            )
+        with col_a:
+            anios_lineas_sel = st.multiselect(
+                "Selecciona uno o ambos años para comparar:",
+                options=anios_disponibles,
+                default=anios_disponibles,
+                key=f"lineas_anios_{col_consumo}",
+            )
+
+        if facultades_sel and anios_lineas_sel:
+            df_mensual = (
+                df_mes_base[
+                    (df_mes_base["facultad"].isin(facultades_sel))
+                    & (df_mes_base["ano"].isin(anios_lineas_sel))
+                ]
+                .groupby(["mes", "facultad", "ano"], as_index=False)["consumo_ajustado"]
+                .sum()
+                .sort_values(by=["mes", "facultad", "ano"])
+            )
+            df_mensual["serie"] = (
+                df_mensual["facultad"] + " (" + df_mensual["ano"].astype(str) + ")"
+            )
+            anios_lineas_txt = ", ".join(str(a) for a in sorted(anios_lineas_sel))
+
+            fig_line = px.line(
+                df_mensual,
+                x="mes",
+                y="consumo_ajustado",
+                color="serie",
+                markers=True,
+                title=f"Evolución Mensual del Consumo ({anios_lineas_txt})",
+                labels={
+                    "consumo_ajustado": f"Consumo Ajustado ({unidad})",
+                    "mes": "Mes",
+                    "serie": "Facultad / Año",
+                },
+            )
+            fig_line.update_xaxes(dtick=1)
+            fig_line = aplicar_estilo_grafico(fig_line, es_barras_horizontales=False)
+            st.plotly_chart(fig_line, use_container_width=True)
+        else:
+            st.info(
+                "Seleccioná al menos una facultad y un año para visualizar la evolución mensual."
+            )
+    else:
+        st.caption(
+            "ℹ️ Los datos corresponden a totales anuales consolidados (Mes = 0)."
+        )
 
 
 # ============================================================
@@ -335,203 +544,26 @@ if opcion == "Inicio & KPIs":
     )
 
 elif opcion == "Consumo Eléctrico":
-    st.subheader("⚡ Consumo Eléctrico Ajustado")
-    try:
-        df_elec = preparar_datos(
-            df_elec_raw,
-            df_int_elec,
-            col_consumo="consumo_electricidad",
-            col_medidor="id_medidor_electricidad",
-        )
-    except KeyError as e:
-        st.error(str(e))
-        st.stop()
-
-    if df_elec.empty:
-        st.warning("No se encontraron registros eléctricos para las facultades 3001–3017.")
-        st.stop()
-
-    anios_disponibles = sorted(a for a in df_elec["ano"].unique() if a in ANIOS_OBJETIVO)
-    if not anios_disponibles:
-        st.warning(
-            f"No hay datos eléctricos para {ANIOS_OBJETIVO}. "
-            f"Años hallados: {sorted(df_elec['ano'].unique())}"
-        )
-        st.stop()
-
-    anios_barras_sel = st.multiselect(
-        "Selecciona uno o más años para el diagrama de barras:",
-        options=anios_disponibles,
-        default=anios_disponibles,
+    render_vista_consumo(
+        df_raw=df_elec_raw,
+        df_int=df_int_elec,
+        col_consumo="consumo_electricidad",
+        col_medidor="id_medidor_electricidad",
+        titulo_seccion="⚡ Consumo Eléctrico Ajustado",
+        unidad="kWh",
+        etiqueta_sin_datos="No se encontraron registros eléctricos para las facultades 3001–3017.",
     )
-
-    if anios_barras_sel:
-        df_barras = df_elec[df_elec["ano"].isin(anios_barras_sel)].copy()
-        df_agrupado = (
-            df_barras.groupby(["facultad", "ano"], as_index=False)["consumo_ajustado"]
-            .sum()
-        )
-        orden_facultades = (
-            df_agrupado.groupby("facultad")["consumo_ajustado"]
-            .sum()
-            .sort_values(ascending=True)
-            .index.tolist()
-        )
-        df_agrupado["ano_str"] = df_agrupado["ano"].astype(str)
-        anios_txt = ", ".join(str(a) for a in sorted(anios_barras_sel))
-
-        if len(anios_barras_sel) > 1:
-            fig_bar = px.bar(
-                df_agrupado,
-                x="consumo_ajustado",
-                y="facultad",
-                color="ano_str",
-                barmode="group",
-                orientation="h",
-                category_orders={
-                    "facultad": orden_facultades,
-                    "ano_str": [str(a) for a in sorted(anios_barras_sel)],
-                },
-                title=f"Consumo Eléctrico Ajustado por Facultad ({anios_txt})",
-                labels={
-                    "consumo_ajustado": "Consumo Ajustado (kWh)",
-                    "facultad": "Facultad",
-                    "ano_str": "Año",
-                },
-                color_discrete_sequence=[AZUL_MARINO, "#3B82C4"],
-            )
-            fig_bar.update_layout(showlegend=True)
-        else:
-            fig_bar = px.bar(
-                df_agrupado,
-                x="consumo_ajustado",
-                y="facultad",
-                orientation="h",
-                category_orders={"facultad": orden_facultades},
-                title=f"Consumo Eléctrico Ajustado por Facultad ({anios_txt})",
-                labels={
-                    "consumo_ajustado": "Consumo Ajustado (kWh)",
-                    "facultad": "Facultad",
-                },
-                color_discrete_sequence=[AZUL_MARINO],
-            )
-            fig_bar.update_layout(showlegend=False)
-
-        fig_bar = aplicar_fondo_negro(fig_bar)
-        st.plotly_chart(fig_bar, use_container_width=True)
-    else:
-        st.info("Seleccioná al menos un año para mostrar el diagrama de barras.")
-
-    st.divider()
-
-    if "mes" in df_elec.columns and (df_elec["mes"] > 0).any():
-        df_mes_base = df_elec[
-            (df_elec["mes"] > 0) & (df_elec["ano"].isin(anios_disponibles))
-        ]
-        facultades_mes = sorted(df_mes_base["facultad"].dropna().unique())
-
-        col_f, col_a = st.columns([2, 1])
-        with col_f:
-            facultades_sel = st.multiselect(
-                "Selecciona una o varias facultades para el consumo mensual:",
-                options=facultades_mes,
-                default=[facultades_mes[0]] if facultades_mes else [],
-            )
-        with col_a:
-            anios_lineas_sel = st.multiselect(
-                "Selecciona uno o ambos años para comparar:",
-                options=anios_disponibles,
-                default=anios_disponibles,
-            )
-
-        if facultades_sel and anios_lineas_sel:
-            df_mensual = (
-                df_mes_base[
-                    (df_mes_base["facultad"].isin(facultades_sel))
-                    & (df_mes_base["ano"].isin(anios_lineas_sel))
-                ]
-                .groupby(["mes", "facultad", "ano"], as_index=False)["consumo_ajustado"]
-                .sum()
-                .sort_values(by=["mes", "facultad", "ano"])
-            )
-            df_mensual["serie"] = (
-                df_mensual["facultad"] + " (" + df_mensual["ano"].astype(str) + ")"
-            )
-            anios_lineas_txt = ", ".join(str(a) for a in sorted(anios_lineas_sel))
-
-            fig_line = px.line(
-                df_mensual,
-                x="mes",
-                y="consumo_ajustado",
-                color="serie",
-                markers=True,
-                title=f"Evolución Mensual del Consumo Eléctrico ({anios_lineas_txt})",
-                labels={
-                    "consumo_ajustado": "Consumo Ajustado (kWh)",
-                    "mes": "Mes",
-                    "serie": "Facultad / Año",
-                },
-            )
-            fig_line.update_xaxes(dtick=1)
-            fig_line = aplicar_fondo_negro(fig_line)
-            st.plotly_chart(fig_line, use_container_width=True)
-        else:
-            st.info(
-                "Seleccioná al menos una facultad y un año para visualizar la evolución mensual."
-            )
-    else:
-        st.caption(
-            "ℹ️ Los datos eléctricos corresponden a totales anuales consolidados (Mes = 0)."
-        )
 
 elif opcion == "Consumo de Gas":
-    st.subheader("🔥 Consumo de Gas Ajustado (2019 vs 2025)")
-    try:
-        df_gas = preparar_datos(
-            df_gas_raw,
-            df_int_gas,
-            col_consumo="consumo_gas",
-            col_medidor="id_medidor_gas",
-        )
-    except KeyError as e:
-        st.error(str(e))
-        st.stop()
-
-    if df_gas.empty:
-        st.warning("No se encontraron registros de gas para las facultades 3001–3017.")
-        st.stop()
-
-    df_comp = (
-        df_gas[df_gas["ano"].isin(ANIOS_OBJETIVO)]
-        .groupby(["ano", "facultad"], as_index=False)["consumo_ajustado"]
-        .sum()
+    render_vista_consumo(
+        df_raw=df_gas_raw,
+        df_int=df_int_gas,
+        col_consumo="consumo_gas",
+        col_medidor="id_medidor_gas",
+        titulo_seccion="🔥 Consumo de Gas Ajustado",
+        unidad="m³",
+        etiqueta_sin_datos="No se encontraron registros de gas para las facultades 3001–3017.",
     )
-
-    if df_comp.empty:
-        st.warning(
-            f"No hay datos de gas para {ANIOS_OBJETIVO}. "
-            f"Años hallados: {sorted(df_gas['ano'].unique())}"
-        )
-        st.stop()
-
-    df_comp["ano_label"] = df_comp["ano"].astype(str)
-
-    fig_comp = px.bar(
-        df_comp,
-        x="consumo_ajustado",
-        y="facultad",
-        color="ano_label",
-        barmode="group",
-        title="Comparativa de Consumo de Gas Ajustado: 2019 vs 2025",
-        labels={
-            "consumo_ajustado": "Consumo Ajustado (m³)",
-            "facultad": "Facultad",
-            "ano_label": "Año",
-        },
-        color_discrete_map={"2019": "#A6C0E5", "2025": "#336699"},
-    )
-    fig_comp = aplicar_fondo_negro(fig_comp)
-    st.plotly_chart(fig_comp, use_container_width=True)
 
 elif opcion == "Indicadores Eficiencia (m²)":
     st.subheader("📊 Consumo Eléctrico Específico por m² Cubierto (2025)")
@@ -579,5 +611,5 @@ elif opcion == "Indicadores Eficiencia (m²)":
         line_color="red",
         annotation_text=f"Media: {media_unlp:.2f} kWh/m²",
     )
-    fig_eff = aplicar_fondo_negro(fig_eff)
+    fig_eff = aplicar_estilo_grafico(fig_eff, es_barras_horizontales=True)
     st.plotly_chart(fig_eff, use_container_width=True)
