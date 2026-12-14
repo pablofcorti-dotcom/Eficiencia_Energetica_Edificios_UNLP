@@ -1,6 +1,6 @@
+import glob
 import os
 import re
-import glob
 import unicodedata
 
 import pandas as pd
@@ -17,10 +17,10 @@ st.set_page_config(
 ANIOS_OBJETIVO = [2019, 2025]
 
 PATRONES = {
-    "consumo_electricidad":    lambda n: "consumo" in n and "elec" in n,
+    "consumo_electricidad": lambda n: "consumo" in n and "elec" in n,
     "intermedia_electricidad": lambda n: "interm" in n and "elec" in n,
-    "consumo_gas":             lambda n: "consumo" in n and "gas" in n,
-    "intermedia_gas":          lambda n: "interm" in n and "gas" in n,
+    "consumo_gas": lambda n: "consumo" in n and "gas" in n,
+    "intermedia_gas": lambda n: "interm" in n and "gas" in n,
 }
 
 NOMBRES_FACULTADES = {
@@ -111,12 +111,16 @@ def _clasificar_archivo(nombre: str) -> str | None:
     return None
 
 
+def _buscar_rutas_csv(base_dir: str) -> list[str]:
+    rutas = glob.glob(os.path.join(base_dir, "**", "*.csv"), recursive=True)
+    rutas += glob.glob(os.path.join(base_dir, "**", "*.CSV"), recursive=True)
+    return sorted(set(rutas))
+
+
 @st.cache_data(show_spinner="Cargando CSV del repositorio...")
 def cargar_csvs_locales() -> dict[str, pd.DataFrame]:
-    base_dir = os.path.dirname(os.path.abspath(_file_))
-    rutas = glob.glob(os.path.join(base_dir, "*", ".csv"), recursive=True)
-    rutas += glob.glob(os.path.join(base_dir, "*", ".CSV"), recursive=True)
-    rutas = sorted(set(rutas))
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    rutas = _buscar_rutas_csv(base_dir)
 
     mapeo: dict[str, pd.DataFrame] = {}
     for ruta in rutas:
@@ -212,10 +216,10 @@ requeridos = [
 ]
 faltantes = [k for k in requeridos if k not in mapeo]
 if faltantes:
-    base_dir = os.path.dirname(os.path.abspath(_file_))
+    base_dir = os.path.dirname(os.path.abspath(__file__))
     archivos_repo = [
         os.path.relpath(p, base_dir)
-        for p in glob.glob(os.path.join(base_dir, "*", ""), recursive=True)
+        for p in glob.glob(os.path.join(base_dir, "**", "*"), recursive=True)
         if os.path.isfile(p)
     ]
     st.error(
@@ -275,10 +279,15 @@ elif opcion == "Consumo Eléctrico":
 
     anios_disponibles = sorted(a for a in df_elec["ano"].unique() if a in ANIOS_OBJETIVO)
     if not anios_disponibles:
-        st.warning(f"No hay datos eléctricos para {ANIOS_OBJETIVO}. Años hallados: {sorted(df_elec['ano'].unique())}")
+        st.warning(
+            f"No hay datos eléctricos para {ANIOS_OBJETIVO}. "
+            f"Años hallados: {sorted(df_elec['ano'].unique())}"
+        )
         st.stop()
 
-    anio_sel = st.selectbox("Selecciona un año:", anios_disponibles, index=len(anios_disponibles) - 1)
+    anio_sel = st.selectbox(
+        "Selecciona un año:", anios_disponibles, index=len(anios_disponibles) - 1
+    )
     df_anio = df_elec[df_elec["ano"] == anio_sel]
 
     df_agrupado = (
@@ -316,7 +325,9 @@ elif opcion == "Consumo Eléctrico":
         )
         st.plotly_chart(fig_line, use_container_width=True)
     else:
-        st.caption(f"ℹ️ Los datos del año {anio_sel} corresponden a totales anuales consolidados (Mes = 0).")
+        st.caption(
+            f"ℹ️ Los datos del año {anio_sel} corresponden a totales anuales consolidados (Mes = 0)."
+        )
 
 elif opcion == "Consumo de Gas":
     st.subheader("🔥 Consumo de Gas Ajustado (2019 vs 2025)")
@@ -338,7 +349,10 @@ elif opcion == "Consumo de Gas":
     )
 
     if df_comp.empty:
-        st.warning(f"No hay datos de gas para {ANIOS_OBJETIVO}. Años hallados: {sorted(df_gas['ano'].unique())}")
+        st.warning(
+            f"No hay datos de gas para {ANIOS_OBJETIVO}. "
+            f"Años hallados: {sorted(df_gas['ano'].unique())}"
+        )
         st.stop()
 
     df_comp["ano_label"] = df_comp["ano"].astype(str)
