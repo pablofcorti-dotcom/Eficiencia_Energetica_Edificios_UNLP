@@ -78,6 +78,25 @@ st.markdown(
             padding-left: 1.5rem;
             padding-right: 1.5rem;
         }
+        .kpi-card {
+            background-color: #161B22;
+            border: 1px solid #262E3A;
+            border-left: 3px solid #1F4E78;
+            border-radius: 8px;
+            padding: 14px 16px;
+            margin-bottom: 10px;
+        }
+        .kpi-card-title {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: #F0F6FC;
+            margin-bottom: 4px;
+        }
+        .kpi-card-desc {
+            font-size: 0.85rem;
+            color: #9BA3B0;
+            line-height: 1.4;
+        }
         @media (max-width: 768px) {
             .block-container {
                 padding-top: 1rem;
@@ -97,7 +116,7 @@ st.markdown(
                 font-size: 1.35rem !important;
             }
             .stPlotlyChart {
-                min-height: 320px;
+                min-height: 300px;
             }
         }
     </style>
@@ -380,7 +399,7 @@ def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
     ].sum()
 
 
-def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False):
+def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False, altura: int | None = None):
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#0E1117",
@@ -408,11 +427,20 @@ def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False):
             font=dict(size=11),
         ),
     )
-    if es_barras_horizontales:
+    if altura is not None:
+        fig.update_layout(height=altura)
+    elif es_barras_horizontales:
         fig.update_layout(height=520)
     else:
         fig.update_layout(height=390)
     return fig
+
+
+def _formatear_variacion(val_2019: float | None, val_2025: float | None) -> str | None:
+    if val_2019 is None or val_2025 is None or val_2019 == 0:
+        return None
+    pct = ((val_2025 - val_2019) / val_2019) * 100
+    return f"{pct:+.1f}% vs. 2019"
 
 
 def render_vista_consumo(
@@ -593,7 +621,7 @@ def render_vista_consumo(
 # INTERFAZ PRINCIPAL
 # ============================================================
 
-st.title("⚡ Gestión del Consumo Energético — UNLP")
+st.title("⚡ Gestión y Análisis de Consumo Energético — UNLP")
 st.markdown("Dashboard conectado a los archivos CSV del repositorio en GitHub.")
 
 if "cache_version" not in st.session_state:
@@ -656,14 +684,263 @@ opcion = st.sidebar.radio(
 )
 
 if opcion == "Inicio & KPIs":
-    st.subheader("🏨 Estado General del Sistema")
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Facultades Monitoreadas", "17")
-    col2.metric("Fuentes Energéticas", "Electricidad y Gas")
-    col3.metric("Período Comparativo", "2019 vs 2025")
-    st.info(
-        "Usa el menú lateral para explorar el consumo eléctrico, el consumo de gas "
-        "y el indicador por m² cubierto."
+    st.subheader("📍 Panorama General del Sistema")
+    st.caption(
+        "Monitoreo energético y de ocupación para 17 facultades de la UNLP (códigos 3001–3017) en los años 2019 y 2025."
+    )
+
+    df_elec_ok = None
+    df_gas_ok = None
+    try:
+        df_elec_ok = preparar_datos(
+            df_elec_raw, df_int_elec, "consumo_electricidad", "id_medidor_electricidad"
+        )
+    except Exception:
+        df_elec_ok = None
+
+    try:
+        df_gas_ok = preparar_datos(
+            df_gas_raw, df_int_gas, "consumo_gas", "id_medidor_gas"
+        )
+    except Exception:
+        df_gas_ok = None
+
+    df_ocup_ok = (
+        _preparar_ocupacion(df_ocup_raw)
+        if df_ocup_raw is not None and not df_ocup_raw.empty
+        else pd.DataFrame()
+    )
+
+    sup_total = sum(SUPERFICIES_CUBIERTAS.values())
+
+    elec_2019 = (
+        float(df_elec_ok[df_elec_ok["ano"] == 2019]["consumo_ajustado"].sum())
+        if df_elec_ok is not None and not df_elec_ok.empty and 2019 in df_elec_ok["ano"].values
+        else None
+    )
+    elec_2025 = (
+        float(df_elec_ok[df_elec_ok["ano"] == 2025]["consumo_ajustado"].sum())
+        if df_elec_ok is not None and not df_elec_ok.empty and 2025 in df_elec_ok["ano"].values
+        else None
+    )
+
+    gas_2019 = (
+        float(df_gas_ok[df_gas_ok["ano"] == 2019]["consumo_ajustado"].sum())
+        if df_gas_ok is not None and not df_gas_ok.empty and 2019 in df_gas_ok["ano"].values
+        else None
+    )
+    gas_2025 = (
+        float(df_gas_ok[df_gas_ok["ano"] == 2025]["consumo_ajustado"].sum())
+        if df_gas_ok is not None and not df_gas_ok.empty and 2025 in df_gas_ok["ano"].values
+        else None
+    )
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Facultades Monitoreadas", "17", "Códigos 3001–3017")
+    k2.metric("Superficie Cubierta Total", f"{sup_total:,.0f} m²", "Base institucional")
+
+    if elec_2025 is not None:
+        k3.metric(
+            "Electricidad Ajustada (2025)",
+            f"{elec_2025:,.0f} kWh",
+            _formatear_variacion(elec_2019, elec_2025),
+        )
+    elif elec_2019 is not None:
+        k3.metric("Electricidad Ajustada (2019)", f"{elec_2019:,.0f} kWh")
+    else:
+        k3.metric("Electricidad Ajustada", "Sin datos")
+
+    if gas_2025 is not None:
+        k4.metric(
+            "Gas Ajustado (2025)",
+            f"{gas_2025:,.0f} m³",
+            _formatear_variacion(gas_2019, gas_2025),
+        )
+    elif gas_2019 is not None:
+        k4.metric("Gas Ajustado (2019)", f"{gas_2019:,.0f} m³")
+    else:
+        k4.metric("Gas Ajustado", "Sin datos")
+
+    st.divider()
+
+    g1, g2 = st.columns(2)
+
+    with g1:
+        if df_elec_ok is not None and not df_elec_ok.empty:
+            anios_e = [a for a in [2019, 2025] if a in df_elec_ok["ano"].values]
+            if anios_e:
+                df_e_top = (
+                    df_elec_ok[df_elec_ok["ano"].isin(anios_e)]
+                    .groupby(["facultad", "ano"], as_index=False)["consumo_ajustado"]
+                    .sum()
+                )
+                orden_e = (
+                    df_e_top.groupby("facultad")["consumo_ajustado"]
+                    .sum()
+                    .sort_values(ascending=True)
+                    .index.tolist()
+                )
+                df_e_top["ano_str"] = df_e_top["ano"].astype(str)
+                fig_h_elec = px.bar(
+                    df_e_top,
+                    x="consumo_ajustado",
+                    y="facultad",
+                    color="ano_str",
+                    barmode="group",
+                    orientation="h",
+                    category_orders={
+                        "facultad": orden_e,
+                        "ano_str": [str(a) for a in anios_e],
+                    },
+                    title="Consumo Eléctrico Ajustado por Facultad (kWh)",
+                    labels={
+                        "consumo_ajustado": "kWh",
+                        "facultad": "",
+                        "ano_str": "Año",
+                    },
+                    color_discrete_sequence=[AZUL_MARINO, "#3B82C4"],
+                )
+                fig_h_elec = aplicar_estilo_grafico(
+                    fig_h_elec, es_barras_horizontales=True, altura=430
+                )
+                st.plotly_chart(fig_h_elec, use_container_width=True)
+
+    with g2:
+        if not df_ocup_ok.empty:
+            anios_o = sorted(a for a in df_ocup_ok["ano"].unique() if a in ANIOS_OBJETIVO)
+            if anios_o:
+                df_o_res = (
+                    df_ocup_ok[df_ocup_ok["ano"].isin(anios_o)]
+                    .groupby("ano", as_index=False)[
+                        ["estudiantes_grado", "estudiantes_posgrado", "trabajadores"]
+                    ]
+                    .sum()
+                    .melt(
+                        id_vars="ano",
+                        value_vars=[
+                            "estudiantes_grado",
+                            "estudiantes_posgrado",
+                            "trabajadores",
+                        ],
+                        var_name="grupo",
+                        value_name="personas",
+                    )
+                )
+                mapa_grupos = {
+                    "estudiantes_grado": "Estudiantes Grado",
+                    "estudiantes_posgrado": "Estudiantes Posgrado",
+                    "trabajadores": "Trabajadores",
+                }
+                df_o_res["grupo_label"] = df_o_res["grupo"].map(mapa_grupos)
+                df_o_res["ano_str"] = df_o_res["ano"].astype(str)
+                fig_h_ocup = px.bar(
+                    df_o_res,
+                    x="ano_str",
+                    y="personas",
+                    color="grupo_label",
+                    barmode="group",
+                    title="Ocupación Relevada por Año (00.Ocupacion.csv)",
+                    labels={
+                        "ano_str": "Año",
+                        "personas": "Cantidad",
+                        "grupo_label": "Grupo",
+                    },
+                    color_discrete_sequence=[AZUL_MARINO, "#3B82C4", "#6BA4D9"],
+                )
+                fig_h_ocup = aplicar_estilo_grafico(
+                    fig_h_ocup, es_barras_horizontales=False, altura=430
+                )
+                st.plotly_chart(fig_h_ocup, use_container_width=True)
+        elif df_gas_ok is not None and not df_gas_ok.empty:
+            anios_g = [a for a in [2019, 2025] if a in df_gas_ok["ano"].values]
+            if anios_g:
+                df_g_top = (
+                    df_gas_ok[df_gas_ok["ano"].isin(anios_g)]
+                    .groupby(["facultad", "ano"], as_index=False)["consumo_ajustado"]
+                    .sum()
+                )
+                orden_g = (
+                    df_g_top.groupby("facultad")["consumo_ajustado"]
+                    .sum()
+                    .sort_values(ascending=True)
+                    .index.tolist()
+                )
+                df_g_top["ano_str"] = df_g_top["ano"].astype(str)
+                fig_h_gas = px.bar(
+                    df_g_top,
+                    x="consumo_ajustado",
+                    y="facultad",
+                    color="ano_str",
+                    barmode="group",
+                    orientation="h",
+                    category_orders={
+                        "facultad": orden_g,
+                        "ano_str": [str(a) for a in anios_g],
+                    },
+                    title="Consumo de Gas Ajustado por Facultad (m³)",
+                    labels={
+                        "consumo_ajustado": "m³",
+                        "facultad": "",
+                        "ano_str": "Año",
+                    },
+                    color_discrete_sequence=[AZUL_MARINO, "#3B82C4"],
+                )
+                fig_h_gas = aplicar_estilo_grafico(
+                    fig_h_gas, es_barras_horizontales=True, altura=430
+                )
+                st.plotly_chart(fig_h_gas, use_container_width=True)
+
+    st.divider()
+    st.subheader("🧭 Guías de Exploración")
+
+    c_a, c_b, c_c = st.columns(3)
+    with c_a:
+        st.markdown(
+            """
+            <div class="kpi-card">
+                <div class="kpi-card-title">⚡ Consumo Eléctrico</div>
+                <div class="kpi-card-desc">
+                    Compará el consumo ajustado (kWh) por facultad y analizá la evolución mensual
+                    seleccionando una o varias facultades y años.
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c_b:
+        st.markdown(
+            """
+            <div class="kpi-card">
+                <div class="kpi-card-title">🔥 Consumo de Gas</div>
+                <div class="kpi-card-desc">
+                    Evaluá el consumo ajustado (m³) entre 2019 y 2025 y explorá la serie mensual
+                    disponible por dependencia.
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c_c:
+        st.markdown(
+            """
+            <div class="kpi-card">
+                <div class="kpi-card-title">📊 Indicadores Eficiencia (m²)</div>
+                <div class="kpi-card-desc">
+                    Consultá los indicadores específicos en kWh/m² cubierto y kWh/Estudiante junto
+                    con la ocupación de grado, posgrado y trabajadores.
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    estado_ocup = (
+        f"Cargado ({', '.join(str(a) for a in sorted(df_ocup_ok['ano'].unique()))})"
+        if not df_ocup_ok.empty
+        else "Pendiente de subir (00.Ocupacion.csv)"
+    )
+    st.caption(
+        f"Estado de fuentes: Electricidad y Gas cargados · Ocupación: {estado_ocup}."
     )
 
 elif opcion == "Consumo Eléctrico":
