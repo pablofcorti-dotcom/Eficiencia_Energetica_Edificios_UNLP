@@ -169,9 +169,13 @@ def _quitar_acentos(texto: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
-def _leer_csv_seguro(path: str) -> pd.DataFrame:
+def _leer_tabla_segura(path: str) -> pd.DataFrame:
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".xlsx", ".xls"):
+        return pd.read_excel(path)
+
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
-        for sep in (";", ","):
+        for sep in (";", ",", "\t"):
             try:
                 df = pd.read_csv(path, sep=sep, encoding=enc)
                 if df.shape[1] > 1:
@@ -207,7 +211,7 @@ MAPA_NOMBRE_A_ID = {
 
 def _normalizar_nombre_archivo(nombre: str) -> str:
     n = _quitar_acentos(nombre.lower().strip())
-    n = re.sub(r"\.csv$", "", n)
+    n = re.sub(r"\.(csv|xlsx|xls)$", "", n)
     return re.sub(r"[^a-z0-9]+", "", n)
 
 
@@ -221,7 +225,7 @@ def _buscar_ruta_archivo(base_dir: str, nombre_objetivo: str) -> str | None:
         p
         for p in glob.glob(os.path.join(base_dir, "**", "*"), recursive=True)
         if os.path.isfile(p)
-        and not os.path.basename(p).lower().endswith((".py", ".md", ".txt", ".json", ".png", ".jpg", ".jpeg"))
+        and os.path.basename(p).lower() != os.path.basename(__file__).lower()
     ]
 
     for ruta in sorted(set(candidatos)):
@@ -238,7 +242,7 @@ def cargar_csvs_locales(_cache_bust: int = 0) -> dict[str, pd.DataFrame]:
     for clave, nombre_archivo in ARCHIVOS_CSV.items():
         ruta = _buscar_ruta_archivo(base_dir, nombre_archivo)
         if ruta and os.path.isfile(ruta):
-            df = _normalizar_columnas(_leer_csv_seguro(ruta)).dropna(how="all")
+            df = _normalizar_columnas(_leer_tabla_segura(ruta)).dropna(how="all")
             mapeo[clave] = df
 
     return mapeo
@@ -1160,18 +1164,26 @@ elif opcion == "Cantidad de Construcciones":
     st.subheader("🏗️ Cantidad de Construcciones por Dependencia")
 
     if df_const_raw is None or df_const_raw.empty:
-        st.info(
-            f"Subí el archivo **{ARCHIVOS_CSV['construcciones']}** al repositorio para ver "
-            "la cantidad de construcciones de cada dependencia."
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        archivos_detectados = sorted(
+            os.path.relpath(p, base_dir)
+            for p in glob.glob(os.path.join(base_dir, "**", "*"), recursive=True)
+            if os.path.isfile(p)
         )
+        st.info(
+            f"No se encontró **{ARCHIVOS_CSV['construcciones']}** en el repositorio. "
+            "Verificá que el nombre sea exactamente `03.Construcciones.csv` y tocá **🔄 Recargar CSV (limpiar caché)**."
+        )
+        st.caption(f"Archivos detectados en el directorio de la app: {archivos_detectados}")
     else:
         df_const = _preparar_construcciones(df_const_raw).sort_values(
             by="cantidad_construcciones", ascending=True
         )
         if df_const.empty:
             st.warning(
-                f"No se encontraron construcciones válidas para las facultades 3001–3017 en **{ARCHIVOS_CSV['construcciones']}**."
+                f"Se leyó **{ARCHIVOS_CSV['construcciones']}**, pero no hubo coincidencias válidas para las facultades 3001–3017."
             )
+            st.caption(f"Columnas detectadas: {list(df_const_raw.columns)}")
         else:
             fig_const = px.bar(
                 df_const,
