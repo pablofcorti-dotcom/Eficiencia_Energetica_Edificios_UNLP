@@ -17,6 +17,7 @@ ANIOS_OBJETIVO = [2019, 2025]
 AZUL_MARINO = "#1F4E78"
 
 ARCHIVOS_CSV = {
+    "ocupacion": "00.Ocupacion.csv",
     "consumo_electricidad": "01.Consumo Electricidad.csv",
     "intermedia_electricidad": "01.Tabla Intermedia Electricidad.csv",
     "consumo_gas": "02.Consumo Gas.csv",
@@ -288,22 +289,73 @@ def preparar_datos(
     return df
 
 
+def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
+    df_o = df_ocupacion.copy()
+    dep_col = _resolver_columna(
+        df_o,
+        ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
+        subcadenas=["dependenc"],
+    )
+    anio_col = _resolver_columna(df_o, ["ano", "anio", "ao"], subcadenas=["ano"])
+
+    if not dep_col or not anio_col:
+        return pd.DataFrame(columns=["id_dependencias", "ano", "estudiantes_total"])
+
+    df_o["id_dependencias"] = a_numero(df_o[dep_col])
+    df_o["ano"] = a_numero(df_o[anio_col])
+    df_o = df_o.dropna(subset=["id_dependencias", "ano"]).copy()
+    df_o["id_dependencias"] = df_o["id_dependencias"].astype(int)
+    df_o["ano"] = df_o["ano"].astype(int)
+    df_o = df_o[df_o["id_dependencias"].between(3001, 3017)].copy()
+
+    col_est_total = _resolver_columna(
+        df_o,
+        ["estudiantes", "totalestudiantes", "estudiantes totales", "total_estudiantes"],
+    )
+    cols_est_partes = [
+        c for c in df_o.columns
+        if ("estudiant" in c or "grado" in c or "posgrado" in c or "pregrado" in c)
+        and c != col_est_total
+    ]
+
+    if col_est_total:
+        df_o["estudiantes_total"] = a_numero(df_o[col_est_total], default=0.0)
+    elif cols_est_partes:
+        df_o["estudiantes_total"] = 0.0
+        for c in cols_est_partes:
+            df_o["estudiantes_total"] += a_numero(df_o[c], default=0.0)
+    else:
+        return pd.DataFrame(columns=["id_dependencias", "ano", "estudiantes_total"])
+
+    return (
+        df_o.groupby(["id_dependencias", "ano"], as_index=False)["estudiantes_total"]
+        .sum()
+    )
+
+
 def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False):
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#0E1117",
         plot_bgcolor="#0E1117",
         autosize=True,
+        title=dict(
+            y=0.96,
+            x=0.0,
+            xanchor="left",
+            yanchor="top",
+            font=dict(size=15),
+        ),
         margin=dict(
             l=10,
             r=15,
-            t=55,
+            t=80,
             b=45,
         ),
         legend=dict(
             orientation="h",
             yanchor="bottom",
-            y=1.02,
+            y=1.04,
             xanchor="left",
             x=0,
             font=dict(size=11),
@@ -312,7 +364,7 @@ def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False):
     if es_barras_horizontales:
         fig.update_layout(height=520)
     else:
-        fig.update_layout(height=380)
+        fig.update_layout(height=390)
     return fig
 
 
@@ -324,6 +376,7 @@ def render_vista_consumo(
     titulo_seccion: str,
     unidad: str,
     etiqueta_sin_datos: str,
+    excluir_2019_en_lineas: bool = False,
 ):
     st.subheader(titulo_seccion)
     try:
@@ -415,9 +468,15 @@ def render_vista_consumo(
 
     st.divider()
 
-    if "mes" in df_prep.columns and (df_prep["mes"] > 0).any():
+    anios_lineas_opciones = (
+        [a for a in anios_disponibles if a != 2019]
+        if excluir_2019_en_lineas
+        else anios_disponibles
+    )
+
+    if "mes" in df_prep.columns and (df_prep["mes"] > 0).any() and anios_lineas_opciones:
         df_mes_base = df_prep[
-            (df_prep["mes"] > 0) & (df_prep["ano"].isin(anios_disponibles))
+            (df_prep["mes"] > 0) & (df_prep["ano"].isin(anios_lineas_opciones))
         ]
         facultades_mes = sorted(df_mes_base["facultad"].dropna().unique())
 
@@ -430,10 +489,15 @@ def render_vista_consumo(
                 key=f"lineas_fac_{col_consumo}",
             )
         with col_a:
+            etiqueta_anios = (
+                "Selecciona el año para el consumo mensual:"
+                if len(anios_lineas_opciones) == 1
+                else "Selecciona uno o ambos años para comparar:"
+            )
             anios_lineas_sel = st.multiselect(
-                "Selecciona uno o ambos años para comparar:",
-                options=anios_disponibles,
-                default=anios_disponibles,
+                etiqueta_anios,
+                options=anios_lineas_opciones,
+                default=anios_lineas_opciones,
                 key=f"lineas_anios_{col_consumo}",
             )
 
@@ -474,7 +538,7 @@ def render_vista_consumo(
             )
     else:
         st.caption(
-            "ℹ️ Los datos corresponden a totales anuales consolidados (Mes = 0)."
+            "ℹ️ No hay datos mensuales disponibles para los años habilitados en este gráfico."
         )
 
 
@@ -495,15 +559,21 @@ if st.sidebar.button("🔄 Recargar CSV (limpiar caché)"):
 
 mapeo = cargar_csvs_locales(st.session_state.cache_version)
 
-faltantes = [k for k in ARCHIVOS_CSV if k not in mapeo]
-if faltantes:
+requeridos_base = [
+    "consumo_electricidad",
+    "intermedia_electricidad",
+    "consumo_gas",
+    "intermedia_gas",
+]
+faltantes_base = [k for k in requeridos_base if k not in mapeo]
+if faltantes_base:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     archivos_repo = sorted(
         f for f in os.listdir(base_dir) if os.path.isfile(os.path.join(base_dir, f))
     )
     st.error(
         "Faltan los siguientes CSV en el repositorio: "
-        + ", ".join(f"{ARCHIVOS_CSV[k]} ({k})" for k in faltantes)
+        + ", ".join(f"{ARCHIVOS_CSV[k]} ({k})" for k in faltantes_base)
     )
     st.write("Archivos detectados en la carpeta de la app:", archivos_repo)
     st.stop()
@@ -514,11 +584,17 @@ with st.expander("🔍 Diagnóstico: tablas cargadas desde el repositorio", expa
             f"✅ *{ARCHIVOS_CSV[clave]}* (`{clave}`) — {df.shape[0]} filas × {df.shape[1]} columnas | "
             f"columnas: {list(df.columns)}"
         )
+    if "ocupacion" not in mapeo:
+        st.warning(
+            f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['ocupacion']}* en el repositorio. "
+            "Se habilitará automáticamente al subirlo para el cálculo per cápita (kWh / Estudiante)."
+        )
 
 df_elec_raw = mapeo["consumo_electricidad"]
 df_int_elec = mapeo["intermedia_electricidad"]
 df_gas_raw = mapeo["consumo_gas"]
 df_int_gas = mapeo["intermedia_gas"]
+df_ocup_raw = mapeo.get("ocupacion")
 
 # --- Barra lateral ---
 st.sidebar.title("Navegación")
@@ -552,6 +628,7 @@ elif opcion == "Consumo Eléctrico":
         titulo_seccion="⚡ Consumo Eléctrico Ajustado",
         unidad="kWh",
         etiqueta_sin_datos="No se encontraron registros eléctricos para las facultades 3001–3017.",
+        excluir_2019_en_lineas=False,
     )
 
 elif opcion == "Consumo de Gas":
@@ -563,10 +640,11 @@ elif opcion == "Consumo de Gas":
         titulo_seccion="🔥 Consumo de Gas Ajustado",
         unidad="m³",
         etiqueta_sin_datos="No se encontraron registros de gas para las facultades 3001–3017.",
+        excluir_2019_en_lineas=True,
     )
 
 elif opcion == "Indicadores Eficiencia (m²)":
-    st.subheader("📊 Consumo Eléctrico Específico por m² Cubierto (2025)")
+    st.subheader("📊 Consumo Eléctrico Específico por m² Cubierto")
     try:
         df_elec = preparar_datos(
             df_elec_raw,
@@ -578,38 +656,165 @@ elif opcion == "Indicadores Eficiencia (m²)":
         st.error(str(e))
         st.stop()
 
-    df_2025 = df_elec[df_elec["ano"] == 2025]
-
-    if df_2025.empty:
-        st.warning("No hay datos eléctricos correspondientes al año 2025.")
+    anios_disponibles = sorted(a for a in df_elec["ano"].unique() if a in ANIOS_OBJETIVO)
+    if not anios_disponibles:
+        st.warning(
+            f"No hay datos eléctricos para {ANIOS_OBJETIVO}. "
+            f"Años hallados: {sorted(df_elec['ano'].unique())}"
+        )
         st.stop()
 
-    df_kwh = df_2025.groupby("id_dependencias", as_index=False)["consumo_ajustado"].sum()
+    anios_ef_sel = st.multiselect(
+        "Selecciona uno o ambos años para los indicadores de eficiencia:",
+        options=anios_disponibles,
+        default=anios_disponibles,
+        key="eficiencia_anios",
+    )
+
+    if not anios_ef_sel:
+        st.info("Seleccioná al menos un año para ver los indicadores de eficiencia.")
+        st.stop()
+
+    df_sel = df_elec[df_elec["ano"].isin(anios_ef_sel)]
+    if df_sel.empty:
+        st.warning("No hay datos eléctricos correspondientes a los años seleccionados.")
+        st.stop()
+
+    df_kwh = (
+        df_sel.groupby(["id_dependencias", "ano"], as_index=False)["consumo_ajustado"]
+        .sum()
+    )
     df_kwh["facultad"] = df_kwh["id_dependencias"].map(NOMBRES_FACULTADES)
     df_kwh["superficie_m2"] = df_kwh["id_dependencias"].map(SUPERFICIES_CUBIERTAS)
     df_kwh = df_kwh.dropna(subset=["superficie_m2"])
-    df_kwh = df_kwh[df_kwh["superficie_m2"] > 0]
+    df_kwh = df_kwh[df_kwh["superficie_m2"] > 0].copy()
     df_kwh["kwh_m2"] = df_kwh["consumo_ajustado"] / df_kwh["superficie_m2"]
-    df_kwh = df_kwh.sort_values(by="kwh_m2", ascending=True)
+    df_kwh["ano_str"] = df_kwh["ano"].astype(str)
 
-    media_unlp = df_kwh["kwh_m2"].mean()
-
-    fig_eff = px.bar(
-        df_kwh,
-        x="kwh_m2",
-        y="facultad",
-        orientation="h",
-        category_orders={"facultad": df_kwh["facultad"].tolist()},
-        title="Consumo Específico Eléctrico (kWh / m²) — Año 2025",
-        labels={"kwh_m2": "kWh / m² cubierto", "facultad": "Facultad"},
-        color_discrete_sequence=[AZUL_MARINO],
+    orden_m2 = (
+        df_kwh.groupby("facultad")["kwh_m2"]
+        .mean()
+        .sort_values(ascending=True)
+        .index.tolist()
     )
-    fig_eff.update_layout(showlegend=False)
+    media_m2 = df_kwh["kwh_m2"].mean()
+    anios_ef_txt = ", ".join(str(a) for a in sorted(anios_ef_sel))
+
+    if len(anios_ef_sel) > 1:
+        fig_eff = px.bar(
+            df_kwh,
+            x="kwh_m2",
+            y="facultad",
+            color="ano_str",
+            barmode="group",
+            orientation="h",
+            category_orders={
+                "facultad": orden_m2,
+                "ano_str": [str(a) for a in sorted(anios_ef_sel)],
+            },
+            title=f"Consumo Específico Eléctrico (kWh / m²) — {anios_ef_txt}",
+            labels={
+                "kwh_m2": "kWh / m² cubierto",
+                "facultad": "Facultad",
+                "ano_str": "Año",
+            },
+            color_discrete_sequence=[AZUL_MARINO, "#3B82C4"],
+        )
+        fig_eff.update_layout(showlegend=True)
+    else:
+        fig_eff = px.bar(
+            df_kwh,
+            x="kwh_m2",
+            y="facultad",
+            orientation="h",
+            category_orders={"facultad": orden_m2},
+            title=f"Consumo Específico Eléctrico (kWh / m²) — {anios_ef_txt}",
+            labels={"kwh_m2": "kWh / m² cubierto", "facultad": "Facultad"},
+            color_discrete_sequence=[AZUL_MARINO],
+        )
+        fig_eff.update_layout(showlegend=False)
+
     fig_eff.add_vline(
-        x=media_unlp,
+        x=media_m2,
         line_dash="dash",
         line_color="red",
-        annotation_text=f"Media: {media_unlp:.2f} kWh/m²",
+        annotation_text=f"Media: {media_m2:.2f} kWh/m²",
     )
     fig_eff = aplicar_estilo_grafico(fig_eff, es_barras_horizontales=True)
     st.plotly_chart(fig_eff, use_container_width=True)
+
+    st.divider()
+    st.subheader("🎓 Consumo Eléctrico Per Cápita (kWh / Estudiante)")
+
+    if df_ocup_raw is None or df_ocup_raw.empty:
+        st.info(
+            f"Subí el archivo **{ARCHIVOS_CSV['ocupacion']}** al repositorio para calcular "
+            "el consumo eléctrico por estudiante (kWh / Estudiante)."
+        )
+    else:
+        df_ocup = _preparar_ocupacion(df_ocup_raw)
+        df_per_cap = df_kwh.merge(df_ocup, on=["id_dependencias", "ano"], how="inner")
+        df_per_cap = df_per_cap[df_per_cap["estudiantes_total"] > 0].copy()
+
+        if df_per_cap.empty:
+            st.warning(
+                f"No se encontraron coincidencias válidas de estudiantes en **{ARCHIVOS_CSV['ocupacion']}** "
+                f"para los años {anios_ef_txt} y facultades 3001–3017."
+            )
+        else:
+            df_per_cap["kwh_estudiante"] = (
+                df_per_cap["consumo_ajustado"] / df_per_cap["estudiantes_total"]
+            )
+            orden_est = (
+                df_per_cap.groupby("facultad")["kwh_estudiante"]
+                .mean()
+                .sort_values(ascending=True)
+                .index.tolist()
+            )
+            media_est = df_per_cap["kwh_estudiante"].mean()
+
+            if len(anios_ef_sel) > 1:
+                fig_cap = px.bar(
+                    df_per_cap,
+                    x="kwh_estudiante",
+                    y="facultad",
+                    color="ano_str",
+                    barmode="group",
+                    orientation="h",
+                    category_orders={
+                        "facultad": orden_est,
+                        "ano_str": [str(a) for a in sorted(anios_ef_sel)],
+                    },
+                    title=f"Consumo Eléctrico Per Cápita (kWh / Estudiante) — {anios_ef_txt}",
+                    labels={
+                        "kwh_estudiante": "kWh / Estudiante",
+                        "facultad": "Facultad",
+                        "ano_str": "Año",
+                    },
+                    color_discrete_sequence=[AZUL_MARINO, "#3B82C4"],
+                )
+                fig_cap.update_layout(showlegend=True)
+            else:
+                fig_cap = px.bar(
+                    df_per_cap,
+                    x="kwh_estudiante",
+                    y="facultad",
+                    orientation="h",
+                    category_orders={"facultad": orden_est},
+                    title=f"Consumo Eléctrico Per Cápita (kWh / Estudiante) — {anios_ef_txt}",
+                    labels={
+                        "kwh_estudiante": "kWh / Estudiante",
+                        "facultad": "Facultad",
+                    },
+                    color_discrete_sequence=[AZUL_MARINO],
+                )
+                fig_cap.update_layout(showlegend=False)
+
+            fig_cap.add_vline(
+                x=media_est,
+                line_dash="dash",
+                line_color="red",
+                annotation_text=f"Media: {media_est:.2f} kWh/Estudiante",
+            )
+            fig_cap = aplicar_estilo_grafico(fig_cap, es_barras_horizontales=True)
+            st.plotly_chart(fig_cap, use_container_width=True)
