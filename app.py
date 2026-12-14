@@ -23,6 +23,7 @@ ARCHIVOS_CSV = {
     "intermedia_electricidad": "01.Tabla Intermedia Electricidad.csv",
     "consumo_gas": "02.Consumo Gas.csv",
     "intermedia_gas": "02.Tabla Intermedia Gas.csv",
+    "construcciones": "03.Construcciones.csv",
 }
 
 NOMBRES_FACULTADES = {
@@ -85,6 +86,26 @@ st.markdown(
         }
         [data-testid="stMetricValue"] {
             color: #F0F6FC !important;
+        }
+        [data-testid="stDataFrame"],
+        [data-testid="stDataFrame"] div,
+        [data-testid="stDataFrame"] span,
+        [data-testid="stDataFrame"] th,
+        [data-testid="stDataFrame"] td,
+        [data-testid="stTable"],
+        [data-testid="stTable"] th,
+        [data-testid="stTable"] td,
+        table, th, td {
+            background-color: #161B22 !important;
+            color: #F0F6FC !important;
+            border-color: #262E3A !important;
+        }
+        [data-testid="stDataFrame"] th,
+        [data-testid="stTable"] th,
+        thead th {
+            background-color: #1F2632 !important;
+            color: #FFFFFF !important;
+            font-weight: 600 !important;
         }
         .block-container {
             padding-top: 1.5rem;
@@ -413,6 +434,54 @@ def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
     ].sum()
 
 
+def _preparar_construcciones(df_construcciones: pd.DataFrame) -> pd.DataFrame:
+    df_c = df_construcciones.copy()
+    dep_col = _resolver_columna(
+        df_c,
+        ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
+        subcadenas=["dependenc"],
+    )
+    if not dep_col:
+        return pd.DataFrame(columns=["id_dependencias", "facultad", "cantidad_construcciones"])
+
+    df_c["id_dependencias"] = a_numero(df_c[dep_col])
+    df_c = df_c.dropna(subset=["id_dependencias"]).copy()
+    df_c["id_dependencias"] = df_c["id_dependencias"].astype(int)
+    df_c = df_c[df_c["id_dependencias"].between(3001, 3017)].copy()
+
+    col_cant = _resolver_columna(
+        df_c,
+        ["cantidadconstrucciones", "cantidad_construcciones", "cantconstrucciones", "construcciones", "cantidad"],
+    )
+    if col_cant:
+        df_c["cantidad_construcciones"] = a_numero(df_c[col_cant], default=0.0)
+        res = (
+            df_c.groupby("id_dependencias", as_index=False)["cantidad_construcciones"]
+            .sum()
+        )
+    else:
+        col_id_const = _resolver_columna(
+            df_c,
+            ["idconstruccion", "id_construccion", "idconstrucciones", "id"],
+            subcadenas=["construc"],
+        )
+        if col_id_const:
+            res = (
+                df_c.groupby("id_dependencias", as_index=False)[col_id_const]
+                .nunique()
+                .rename(columns={col_id_const: "cantidad_construcciones"})
+            )
+        else:
+            res = (
+                df_c.groupby("id_dependencias", as_index=False)
+                .size()
+                .rename(columns={"size": "cantidad_construcciones"})
+            )
+
+    res["facultad"] = res["id_dependencias"].map(NOMBRES_FACULTADES)
+    return res
+
+
 def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False, altura: int | None = None):
     fig.update_layout(
         template="plotly_dark",
@@ -675,8 +744,11 @@ with st.expander("🔍 Diagnóstico: tablas cargadas desde el repositorio", expa
         )
     if "ocupacion" not in mapeo:
         st.warning(
-            f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['ocupacion']}* en el repositorio. "
-            "Se habilitará automáticamente al subirlo para el cálculo per cápita (kWh / Estudiante)."
+            f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['ocupacion']}* en el repositorio."
+        )
+    if "construcciones" not in mapeo:
+        st.warning(
+            f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['construcciones']}* en el repositorio."
         )
 
 df_elec_raw = mapeo["consumo_electricidad"]
@@ -684,6 +756,7 @@ df_int_elec = mapeo["intermedia_electricidad"]
 df_gas_raw = mapeo["consumo_gas"]
 df_int_gas = mapeo["intermedia_gas"]
 df_ocup_raw = mapeo.get("ocupacion")
+df_const_raw = mapeo.get("construcciones")
 
 # --- Barra lateral ---
 st.sidebar.title("Navegación")
@@ -722,6 +795,11 @@ if opcion == "Inicio & KPIs":
     df_ocup_ok = (
         _preparar_ocupacion(df_ocup_raw)
         if df_ocup_raw is not None and not df_ocup_raw.empty
+        else pd.DataFrame()
+    )
+    df_const_ok = (
+        _preparar_construcciones(df_const_raw)
+        if df_const_raw is not None and not df_const_raw.empty
         else pd.DataFrame()
     )
 
@@ -812,7 +890,7 @@ if opcion == "Inicio & KPIs":
                 <div class="kpi-card-title">📊 Indicadores Eficiencia (m²)</div>
                 <div class="kpi-card-desc">
                     Consultá los indicadores específicos en kWh/m² cubierto y kWh/Estudiante junto
-                    con la ocupación de grado, posgrado y trabajadores.
+                    con la ocupación y cantidad de construcciones.
                 </div>
             </div>
             """,
@@ -824,8 +902,13 @@ if opcion == "Inicio & KPIs":
         if not df_ocup_ok.empty
         else "Pendiente de subir (00.Ocupacion.csv)"
     )
+    estado_const = (
+        f"Cargado ({int(df_const_ok['cantidad_construcciones'].sum())} construcciones)"
+        if not df_const_ok.empty
+        else "Pendiente de subir (03.Construcciones.csv)"
+    )
     st.caption(
-        f"Estado de fuentes: Electricidad y Gas cargados · Ocupación: {estado_ocup}."
+        f"Estado de fuentes: Electricidad y Gas cargados · Ocupación: {estado_ocup} · Construcciones: {estado_const}."
     )
 
 elif opcion == "Consumo Eléctrico":
@@ -1041,6 +1124,48 @@ elif opcion == "Indicadores Eficiencia (m²)":
                         "kwh_estudiante",
                     ]
                 ].sort_values(["ano", "facultad"]),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+    st.divider()
+    st.subheader("🏗️ Cantidad de Construcciones por Dependencia")
+
+    if df_const_raw is None or df_const_raw.empty:
+        st.info(
+            f"Subí el archivo **{ARCHIVOS_CSV['construcciones']}** al repositorio para ver "
+            "la cantidad de construcciones de cada dependencia."
+        )
+    else:
+        df_const = _preparar_construcciones(df_const_raw).sort_values(
+            by="cantidad_construcciones", ascending=True
+        )
+        if df_const.empty:
+            st.warning(
+                f"No se encontraron construcciones válidas para las facultades 3001–3017 en **{ARCHIVOS_CSV['construcciones']}**."
+            )
+        else:
+            fig_const = px.bar(
+                df_const,
+                x="cantidad_construcciones",
+                y="facultad",
+                orientation="h",
+                category_orders={"facultad": df_const["facultad"].tolist()},
+                title="Cantidad de Construcciones por Dependencia",
+                labels={
+                    "cantidad_construcciones": "Cantidad de Construcciones",
+                    "facultad": "Facultad",
+                },
+                color_discrete_sequence=[AZUL_MARINO],
+            )
+            fig_const.update_layout(showlegend=False)
+            fig_const = aplicar_estilo_grafico(fig_const, es_barras_horizontales=True)
+            st.plotly_chart(fig_const, use_container_width=True)
+
+            st.dataframe(
+                df_const[["facultad", "cantidad_construcciones"]].sort_values(
+                    by="cantidad_construcciones", ascending=False
+                ),
                 use_container_width=True,
                 hide_index=True,
             )
