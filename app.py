@@ -68,9 +68,23 @@ SUPERFICIES_CUBIERTAS = {
 st.markdown(
     """
     <style>
-        .stApp, [data-testid="stSidebar"] {
-            background-color: #0E1117;
-            color: #FAFAFA;
+        .stApp, [data-testid="stSidebar"], [data-testid="stHeader"] {
+            background-color: #0E1117 !important;
+            color: #F0F6FC !important;
+        }
+        .stApp p, .stApp span, .stApp label, .stApp li,
+        [data-testid="stSidebar"] p, [data-testid="stSidebar"] span, [data-testid="stSidebar"] label,
+        [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li {
+            color: #F0F6FC !important;
+        }
+        .stCaption, [data-testid="stCaptionContainer"] {
+            color: #9BA3B0 !important;
+        }
+        [data-testid="stMetricLabel"] {
+            color: #9BA3B0 !important;
+        }
+        [data-testid="stMetricValue"] {
+            color: #F0F6FC !important;
         }
         .block-container {
             padding-top: 1.5rem;
@@ -89,12 +103,12 @@ st.markdown(
         .kpi-card-title {
             font-size: 0.95rem;
             font-weight: 600;
-            color: #F0F6FC;
+            color: #F0F6FC !important;
             margin-bottom: 4px;
         }
         .kpi-card-desc {
             font-size: 0.85rem;
-            color: #9BA3B0;
+            color: #9BA3B0 !important;
             line-height: 1.4;
         }
         @media (max-width: 768px) {
