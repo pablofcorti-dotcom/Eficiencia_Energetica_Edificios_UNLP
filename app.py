@@ -63,18 +63,6 @@ SUPERFICIES_CUBIERTAS = {
     3017: 4404.0,
 }
 
-_COLORES_FACULTADES = [
-    "#4EA8DE", "#48BFE3", "#56CFE1", "#64DFDF", "#72EFDD",
-    "#80FFDB", "#90BE6D", "#F9C74F", "#F9844A", "#F8961E",
-    "#F3722C", "#E07A5F", "#B5838D", "#9D8189", "#A29BFE",
-    "#74B9FF", "#55EFC4",
-]
-
-PALETA_FACULTADES = {
-    nombre: _COLORES_FACULTADES[idx % len(_COLORES_FACULTADES)]
-    for idx, nombre in enumerate(NOMBRES_FACULTADES.values())
-}
-
 st.markdown(
     """
     <style>
@@ -371,70 +359,129 @@ elif opcion == "Consumo Eléctrico":
         )
         st.stop()
 
-    anio_sel = st.selectbox(
-        "Selecciona un año:", anios_disponibles, index=len(anios_disponibles) - 1
-    )
-    df_anio = df_elec[df_elec["ano"] == anio_sel]
-
-    df_agrupado = (
-        df_anio.groupby("facultad", as_index=False)["consumo_ajustado"]
-        .sum()
-        .sort_values(by="consumo_ajustado", ascending=True)
+    anios_barras_sel = st.multiselect(
+        "Selecciona uno o más años para el diagrama de barras:",
+        options=anios_disponibles,
+        default=anios_disponibles,
     )
 
-    fig_bar = px.bar(
-        df_agrupado,
-        x="consumo_ajustado",
-        y="facultad",
-        orientation="h",
-        category_orders={"facultad": df_agrupado["facultad"].tolist()},
-        title=f"Consumo Eléctrico Ajustado por Facultad ({anio_sel})",
-        labels={"consumo_ajustado": "Consumo Ajustado (kWh)", "facultad": "Facultad"},
-        color_discrete_sequence=[AZUL_MARINO],
-    )
-    fig_bar.update_layout(showlegend=False)
-    fig_bar = aplicar_fondo_negro(fig_bar)
-    st.plotly_chart(fig_bar, use_container_width=True)
-
-    if "mes" in df_anio.columns and (df_anio["mes"] > 0).any():
-        facultades_mes = sorted(
-            df_anio[df_anio["mes"] > 0]["facultad"].dropna().unique()
+    if anios_barras_sel:
+        df_barras = df_elec[df_elec["ano"].isin(anios_barras_sel)].copy()
+        df_agrupado = (
+            df_barras.groupby(["facultad", "ano"], as_index=False)["consumo_ajustado"]
+            .sum()
         )
-        facultades_sel = st.multiselect(
-            "Selecciona una o varias facultades para comparar el consumo mensual:",
-            options=facultades_mes,
-            default=[facultades_mes[0]] if facultades_mes else [],
+        orden_facultades = (
+            df_agrupado.groupby("facultad")["consumo_ajustado"]
+            .sum()
+            .sort_values(ascending=True)
+            .index.tolist()
         )
-        if facultades_sel:
-            df_mensual = (
-                df_anio[
-                    (df_anio["mes"] > 0) & (df_anio["facultad"].isin(facultades_sel))
-                ]
-                .groupby(["mes", "facultad"], as_index=False)["consumo_ajustado"]
-                .sum()
-                .sort_values(by="mes")
+        df_agrupado["ano_str"] = df_agrupado["ano"].astype(str)
+        anios_txt = ", ".join(str(a) for a in sorted(anios_barras_sel))
+
+        if len(anios_barras_sel) > 1:
+            fig_bar = px.bar(
+                df_agrupado,
+                x="consumo_ajustado",
+                y="facultad",
+                color="ano_str",
+                barmode="group",
+                orientation="h",
+                category_orders={
+                    "facultad": orden_facultades,
+                    "ano_str": [str(a) for a in sorted(anios_barras_sel)],
+                },
+                title=f"Consumo Eléctrico Ajustado por Facultad ({anios_txt})",
+                labels={
+                    "consumo_ajustado": "Consumo Ajustado (kWh)",
+                    "facultad": "Facultad",
+                    "ano_str": "Año",
+                },
+                color_discrete_sequence=[AZUL_MARINO, "#3B82C4"],
             )
+            fig_bar.update_layout(showlegend=True)
+        else:
+            fig_bar = px.bar(
+                df_agrupado,
+                x="consumo_ajustado",
+                y="facultad",
+                orientation="h",
+                category_orders={"facultad": orden_facultades},
+                title=f"Consumo Eléctrico Ajustado por Facultad ({anios_txt})",
+                labels={
+                    "consumo_ajustado": "Consumo Ajustado (kWh)",
+                    "facultad": "Facultad",
+                },
+                color_discrete_sequence=[AZUL_MARINO],
+            )
+            fig_bar.update_layout(showlegend=False)
+
+        fig_bar = aplicar_fondo_negro(fig_bar)
+        st.plotly_chart(fig_bar, use_container_width=True)
+    else:
+        st.info("Seleccioná al menos un año para mostrar el diagrama de barras.")
+
+    st.divider()
+
+    if "mes" in df_elec.columns and (df_elec["mes"] > 0).any():
+        df_mes_base = df_elec[
+            (df_elec["mes"] > 0) & (df_elec["ano"].isin(anios_disponibles))
+        ]
+        facultades_mes = sorted(df_mes_base["facultad"].dropna().unique())
+
+        col_f, col_a = st.columns([2, 1])
+        with col_f:
+            facultades_sel = st.multiselect(
+                "Selecciona una o varias facultades para el consumo mensual:",
+                options=facultades_mes,
+                default=[facultades_mes[0]] if facultades_mes else [],
+            )
+        with col_a:
+            anios_lineas_sel = st.multiselect(
+                "Selecciona uno o ambos años para comparar:",
+                options=anios_disponibles,
+                default=anios_disponibles,
+            )
+
+        if facultades_sel and anios_lineas_sel:
+            df_mensual = (
+                df_mes_base[
+                    (df_mes_base["facultad"].isin(facultades_sel))
+                    & (df_mes_base["ano"].isin(anios_lineas_sel))
+                ]
+                .groupby(["mes", "facultad", "ano"], as_index=False)["consumo_ajustado"]
+                .sum()
+                .sort_values(by=["mes", "facultad", "ano"])
+            )
+            df_mensual["serie"] = (
+                df_mensual["facultad"] + " (" + df_mensual["ano"].astype(str) + ")"
+            )
+            anios_lineas_txt = ", ".join(str(a) for a in sorted(anios_lineas_sel))
+
             fig_line = px.line(
                 df_mensual,
                 x="mes",
                 y="consumo_ajustado",
-                color="facultad",
+                color="serie",
                 markers=True,
-                title=f"Comparativa Mensual de Consumo Eléctrico ({anio_sel})",
+                title=f"Evolución Mensual del Consumo Eléctrico ({anios_lineas_txt})",
                 labels={
                     "consumo_ajustado": "Consumo Ajustado (kWh)",
                     "mes": "Mes",
-                    "facultad": "Facultad",
+                    "serie": "Facultad / Año",
                 },
             )
             fig_line.update_xaxes(dtick=1)
             fig_line = aplicar_fondo_negro(fig_line)
             st.plotly_chart(fig_line, use_container_width=True)
         else:
-            st.info("Seleccioná al menos una facultad para visualizar la evolución mensual.")
+            st.info(
+                "Seleccioná al menos una facultad y un año para visualizar la evolución mensual."
+            )
     else:
         st.caption(
-            f"ℹ️ Los datos del año {anio_sel} corresponden a totales anuales consolidados (Mes = 0)."
+            "ℹ️ Los datos eléctricos corresponden a totales anuales consolidados (Mes = 0)."
         )
 
 elif opcion == "Consumo de Gas":
