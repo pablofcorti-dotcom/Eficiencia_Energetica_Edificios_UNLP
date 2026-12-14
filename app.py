@@ -1,4 +1,3 @@
-import glob
 import os
 import re
 import unicodedata
@@ -16,11 +15,11 @@ st.set_page_config(
 
 ANIOS_OBJETIVO = [2019, 2025]
 
-PATRONES = {
-    "consumo_electricidad": lambda n: "consumo" in n and "elec" in n,
-    "intermedia_electricidad": lambda n: "interm" in n and "elec" in n,
-    "consumo_gas": lambda n: "consumo" in n and "gas" in n,
-    "intermedia_gas": lambda n: "interm" in n and "gas" in n,
+ARCHIVOS_CSV = {
+    "consumo_electricidad": "01.Consumo Electricidad.csv",
+    "intermedia_electricidad": "01.Tabla Intermedia Electricidad.csv",
+    "consumo_gas": "02.Consumo Gas.csv",
+    "intermedia_gas": "02.Tabla Intermedia Gas.csv",
 }
 
 NOMBRES_FACULTADES = {
@@ -90,7 +89,7 @@ def _normalizar_columnas(df: pd.DataFrame) -> pd.DataFrame:
     cols_limpias = []
     for col in df.columns:
         c = _quitar_acentos(str(col).strip().lower())
-        c = re.sub(r"[^a-z0-9]+", "", c).strip("")
+        c = re.sub(r"[^a-z0-9]+", "", c)
         if c in ("a_o", "ao", "anio"):
             c = "ano"
         cols_limpias.append(c)
@@ -98,37 +97,17 @@ def _normalizar_columnas(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _clasificar_archivo(nombre: str) -> str | None:
-    n = _quitar_acentos(nombre.lower())
-    for clave in (
-        "intermedia_electricidad",
-        "intermedia_gas",
-        "consumo_electricidad",
-        "consumo_gas",
-    ):
-        if PATRONES[clave](n):
-            return clave
-    return None
-
-
-def _buscar_rutas_csv(base_dir: str) -> list[str]:
-    rutas = glob.glob(os.path.join(base_dir, "**", "*.csv"), recursive=True)
-    rutas += glob.glob(os.path.join(base_dir, "**", "*.CSV"), recursive=True)
-    return sorted(set(rutas))
-
-
 @st.cache_data(show_spinner="Cargando CSV del repositorio...")
-def cargar_csvs_locales() -> dict[str, pd.DataFrame]:
+def cargar_csvs_locales(_cache_bust: int = 0) -> dict[str, pd.DataFrame]:
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    rutas = _buscar_rutas_csv(base_dir)
-
     mapeo: dict[str, pd.DataFrame] = {}
-    for ruta in rutas:
-        nombre = os.path.basename(ruta)
-        clave = _clasificar_archivo(nombre)
-        if clave and clave not in mapeo:
+
+    for clave, nombre_archivo in ARCHIVOS_CSV.items():
+        ruta = os.path.join(base_dir, nombre_archivo)
+        if os.path.isfile(ruta):
             df = _normalizar_columnas(_leer_csv_seguro(ruta)).dropna(how="all")
             mapeo[clave] = df
+
     return mapeo
 
 
@@ -206,33 +185,33 @@ def preparar_datos(
 st.title("⚡ Gestión y Análisis de Consumo Energético — UNLP")
 st.markdown("Dashboard conectado a los archivos CSV del repositorio en GitHub.")
 
-mapeo = cargar_csvs_locales()
+if "cache_version" not in st.session_state:
+    st.session_state.cache_version = 0
 
-requeridos = [
-    "consumo_electricidad",
-    "intermedia_electricidad",
-    "consumo_gas",
-    "intermedia_gas",
-]
-faltantes = [k for k in requeridos if k not in mapeo]
+if st.sidebar.button("🔄 Recargar CSV (limpiar caché)"):
+    st.cache_data.clear()
+    st.session_state.cache_version += 1
+    st.rerun()
+
+mapeo = cargar_csvs_locales(st.session_state.cache_version)
+
+faltantes = [k for k in ARCHIVOS_CSV if k not in mapeo]
 if faltantes:
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    archivos_repo = [
-        os.path.relpath(p, base_dir)
-        for p in glob.glob(os.path.join(base_dir, "**", "*"), recursive=True)
-        if os.path.isfile(p)
-    ]
+    archivos_repo = sorted(
+        f for f in os.listdir(base_dir) if os.path.isfile(os.path.join(base_dir, f))
+    )
     st.error(
         "Faltan los siguientes CSV en el repositorio: "
-        + ", ".join(f"{k}" for k in faltantes)
+        + ", ".join(f"{ARCHIVOS_CSV[k]} ({k})" for k in faltantes)
     )
-    st.write("Archivos detectados actualmente en el repositorio:", archivos_repo)
+    st.write("Archivos detectados en la carpeta de la app:", archivos_repo)
     st.stop()
 
 with st.expander("🔍 Diagnóstico: tablas cargadas desde el repositorio", expanded=False):
     for clave, df in mapeo.items():
         st.success(
-            f"✅ *{clave}* — {df.shape[0]} filas × {df.shape[1]} columnas | "
+            f"✅ *{ARCHIVOS_CSV[clave]}* (`{clave}`) — {df.shape[0]} filas × {df.shape[1]} columnas | "
             f"columnas: {list(df.columns)}"
         )
 
