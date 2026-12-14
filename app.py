@@ -131,6 +131,23 @@ def limpiar_cobertura(serie: pd.Series) -> pd.Series:
     return valores.where(valores <= 1.0, valores / 100.0)
 
 
+def _resolver_columna(
+    df: pd.DataFrame,
+    candidatas: list[str],
+    subcadenas: list[str] | None = None,
+) -> str | None:
+    cols = list(df.columns)
+    for cand in candidatas:
+        c_norm = re.sub(r"[^a-z0-9]+", "", _quitar_acentos(cand.lower()))
+        if c_norm in cols:
+            return c_norm
+    if subcadenas:
+        for col in cols:
+            if all(sub in col for sub in subcadenas):
+                return col
+    return None
+
+
 def preparar_datos(
     df_consumo: pd.DataFrame,
     df_intermedia: pd.DataFrame,
@@ -140,28 +157,80 @@ def preparar_datos(
     df_c = df_consumo.copy()
     df_i = df_intermedia.copy()
 
-    df_c[col_medidor] = a_numero(df_c[col_medidor])
-    df_i[col_medidor] = a_numero(df_i[col_medidor])
-    df_i["id_dependencias"] = a_numero(df_i["id_dependencias"])
+    es_gas = "gas" in col_medidor or "gas" in col_consumo
+    tipo_tag = "gas" if es_gas else "elec"
 
-    if "porcentaje_cobertura" in df_i.columns:
-        df_i["factor"] = limpiar_cobertura(df_i["porcentaje_cobertura"])
+    med_c = _resolver_columna(
+        df_c,
+        [col_medidor, f"idmedidor{tipo_tag}", "idmedidor", "medidor", f"nromedidor{tipo_tag}", "nromedidor"],
+        subcadenas=["medidor"],
+    )
+    med_i = _resolver_columna(
+        df_i,
+        [col_medidor, f"idmedidor{tipo_tag}", "idmedidor", "medidor", f"nromedidor{tipo_tag}", "nromedidor"],
+        subcadenas=["medidor"],
+    )
+    dep_i = _resolver_columna(
+        df_i,
+        ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
+        subcadenas=["dependenc"],
+    )
+    cons_c = _resolver_columna(
+        df_c,
+        [col_consumo, f"consumo{tipo_tag}", "consumo", "total", "valor"],
+        subcadenas=["consumo"],
+    )
+
+    if not med_c:
+        raise KeyError(
+            f"No se encontró columna de medidor en tabla de consumo ({col_medidor}). "
+            f"Columnas disponibles: {list(df_c.columns)}"
+        )
+    if not med_i:
+        raise KeyError(
+            f"No se encontró columna de medidor en tabla intermedia ({col_medidor}). "
+            f"Columnas disponibles: {list(df_i.columns)}"
+        )
+    if not dep_i:
+        raise KeyError(
+            f"No se encontró columna de dependencia en tabla intermedia. "
+            f"Columnas disponibles: {list(df_i.columns)}"
+        )
+    if not cons_c:
+        raise KeyError(
+            f"No se encontró columna de consumo ({col_consumo}). "
+            f"Columnas disponibles: {list(df_c.columns)}"
+        )
+
+    df_c["_medidor_clave"] = a_numero(df_c[med_c])
+    df_i["_medidor_clave"] = a_numero(df_i[med_i])
+    df_i["_dep_id"] = a_numero(df_i[dep_i])
+
+    cob_col = _resolver_columna(
+        df_i,
+        ["porcentajecobertura", "cobertura", "factor", "ponderacion"],
+        subcadenas=["cobert"],
+    )
+
+    if cob_col:
+        df_i["_factor"] = limpiar_cobertura(df_i[cob_col])
         df_i_grp = (
-            df_i.dropna(subset=[col_medidor, "id_dependencias"])
-            .groupby([col_medidor, "id_dependencias"], as_index=False)["factor"]
+            df_i.dropna(subset=["_medidor_clave", "_dep_id"])
+            .groupby(["_medidor_clave", "_dep_id"], as_index=False)["_factor"]
             .sum()
         )
     else:
         df_i_grp = (
-            df_i.dropna(subset=[col_medidor, "id_dependencias"])[
-                [col_medidor, "id_dependencias"]
+            df_i.dropna(subset=["_medidor_clave", "_dep_id"])[
+                ["_medidor_clave", "_dep_id"]
             ]
             .drop_duplicates()
         )
-        df_i_grp["factor"] = 1.0
+        df_i_grp["_factor"] = 1.0
 
-    df = df_c.merge(df_i_grp, on=col_medidor, how="inner")
-    df["id_dependencias"] = df["id_dependencias"].astype(int)
+    df = df_c.merge(df_i_grp, on="_medidor_clave", how="inner")
+    df = df.dropna(subset=["_dep_id"]).copy()
+    df["id_dependencias"] = df["_dep_id"].astype(int)
     df = df[df["id_dependencias"].between(3001, 3017)].copy()
 
     if "ano" in df.columns:
@@ -172,8 +241,8 @@ def preparar_datos(
     if "mes" in df.columns:
         df["mes"] = a_numero(df["mes"], default=0).astype(int)
 
-    df[col_consumo] = a_numero(df[col_consumo], default=0.0)
-    df["consumo_ajustado"] = df[col_consumo] * df["factor"]
+    valor_consumo = a_numero(df[cons_c], default=0.0)
+    df["consumo_ajustado"] = valor_consumo * df["_factor"]
     df["facultad"] = df["id_dependencias"].map(NOMBRES_FACULTADES)
     return df
 
@@ -245,12 +314,16 @@ if opcion == "Inicio & KPIs":
 
 elif opcion == "Consumo Eléctrico":
     st.subheader("⚡ Consumo Eléctrico Ajustado")
-    df_elec = preparar_datos(
-        df_elec_raw,
-        df_int_elec,
-        col_consumo="consumo_electricidad",
-        col_medidor="id_medidor_electricidad",
-    )
+    try:
+        df_elec = preparar_datos(
+            df_elec_raw,
+            df_int_elec,
+            col_consumo="consumo_electricidad",
+            col_medidor="id_medidor_electricidad",
+        )
+    except KeyError as e:
+        st.error(str(e))
+        st.stop()
 
     if df_elec.empty:
         st.warning("No se encontraron registros eléctricos para las facultades 3001–3017.")
@@ -310,12 +383,16 @@ elif opcion == "Consumo Eléctrico":
 
 elif opcion == "Consumo de Gas":
     st.subheader("🔥 Consumo de Gas Ajustado (2019 vs 2025)")
-    df_gas = preparar_datos(
-        df_gas_raw,
-        df_int_gas,
-        col_consumo="consumo_gas",
-        col_medidor="id_medidor_gas",
-    )
+    try:
+        df_gas = preparar_datos(
+            df_gas_raw,
+            df_int_gas,
+            col_consumo="consumo_gas",
+            col_medidor="id_medidor_gas",
+        )
+    except KeyError as e:
+        st.error(str(e))
+        st.stop()
 
     if df_gas.empty:
         st.warning("No se encontraron registros de gas para las facultades 3001–3017.")
@@ -354,12 +431,17 @@ elif opcion == "Consumo de Gas":
 
 elif opcion == "Indicadores Eficiencia (m²)":
     st.subheader("📊 Consumo Eléctrico Específico por m² Cubierto (2025)")
-    df_elec = preparar_datos(
-        df_elec_raw,
-        df_int_elec,
-        col_consumo="consumo_electricidad",
-        col_medidor="id_medidor_electricidad",
-    )
+    try:
+        df_elec = preparar_datos(
+            df_elec_raw,
+            df_int_elec,
+            col_consumo="consumo_electricidad",
+            col_medidor="id_medidor_electricidad",
+        )
+    except KeyError as e:
+        st.error(str(e))
+        st.stop()
+
     df_2025 = df_elec[df_elec["ano"] == 2025]
 
     if df_2025.empty:
