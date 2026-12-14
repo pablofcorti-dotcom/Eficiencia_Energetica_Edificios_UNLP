@@ -62,80 +62,29 @@ SUPERFICIES_CUBIERTAS = {
     3017: 4404.0,
 }
 
-_COLORES_BASE = [
-    "#1F4E78", "#2E75B6", "#4A89AA", "#5B84B1", "#2B6CB0",
-    "#3B6E8C", "#4C72B0", "#558B6E", "#6B8E7B", "#7A8B99",
-    "#8C7A6B", "#9E7B56", "#7D6B7D", "#5C6BC0", "#4E79A7",
-    "#6A7B76", "#8A6D62",
+_COLORES_FACULTADES = [
+    "#4EA8DE", "#48BFE3", "#56CFE1", "#64DFDF", "#72EFDD",
+    "#80FFDB", "#90BE6D", "#F9C74F", "#F9844A", "#F8961E",
+    "#F3722C", "#E07A5F", "#B5838D", "#9D8189", "#A29BFE",
+    "#74B9FF", "#55EFC4",
 ]
 
 PALETA_FACULTADES = {
-    nombre: _COLORES_BASE[idx % len(_COLORES_BASE)]
+    nombre: _COLORES_FACULTADES[idx % len(_COLORES_FACULTADES)]
     for idx, nombre in enumerate(NOMBRES_FACULTADES.values())
 }
 
-
-def aplicar_estilo_minimalista() -> None:
-    st.markdown(
-        """
-        <style>
-            .stApp {
-                background-color: #FAFAFA;
-                color: #1E242B;
-            }
-            [data-testid="stSidebar"] {
-                background-color: #F2F4F7;
-                border-right: 1px solid #E1E6EC;
-            }
-            h1, h2, h3 {
-                color: #1A202C;
-                font-weight: 600;
-                letter-spacing: -0.01em;
-            }
-            div[data-testid="stMetric"] {
-                background-color: #FFFFFF;
-                border: 1px solid #E5E9F0;
-                border-radius: 6px;
-                padding: 14px 16px;
-            }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def estilizar_figura(fig, titulo: str, x_titulo: str, y_titulo: str):
-    fig.update_layout(
-        title=dict(text=titulo, font=dict(size=15, color="#1A202C")),
-        template="plotly_white",
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="sans-serif", size=12, color="#2D3748"),
-        margin=dict(t=48, b=40, l=16, r=16),
-        legend=dict(
-            title_text="",
-            orientation="h",
-            yanchor="bottom",
-            y=1.02,
-            xanchor="left",
-            x=0,
-            bgcolor="rgba(255,255,255,0.8)",
-        ),
-    )
-    fig.update_xaxes(
-        title_text=x_titulo,
-        showgrid=True,
-        gridcolor="#ECEFF4",
-        linecolor="#CBD5E0",
-        linewidth=1,
-    )
-    fig.update_yaxes(
-        title_text=y_titulo,
-        showgrid=False,
-        linecolor="#CBD5E0",
-        linewidth=1,
-    )
-    return fig
+st.markdown(
+    """
+    <style>
+        .stApp, [data-testid="stSidebar"] {
+            background-color: #0E1117;
+            color: #FAFAFA;
+        }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 
 # ============================================================
@@ -322,19 +271,26 @@ def preparar_datos(
     return df
 
 
+def aplicar_fondo_negro(fig):
+    fig.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="#0E1117",
+        plot_bgcolor="#0E1117",
+    )
+    return fig
+
+
 # ============================================================
 # INTERFAZ PRINCIPAL
 # ============================================================
 
-aplicar_estilo_minimalista()
-
-st.title("Consumo Energético — UNLP")
-st.caption("Análisis comparativo de electricidad y gas (2019 y 2025).")
+st.title("⚡ Gestión y Análisis de Consumo Energético — UNLP")
+st.markdown("Dashboard conectado a los archivos CSV del repositorio en GitHub.")
 
 if "cache_version" not in st.session_state:
     st.session_state.cache_version = 0
 
-if st.sidebar.button("Recargar CSV"):
+if st.sidebar.button("🔄 Recargar CSV (limpiar caché)"):
     st.cache_data.clear()
     st.session_state.cache_version += 1
     st.rerun()
@@ -354,11 +310,11 @@ if faltantes:
     st.write("Archivos detectados en la carpeta de la app:", archivos_repo)
     st.stop()
 
-with st.expander("Diagnóstico de tablas cargadas", expanded=False):
+with st.expander("🔍 Diagnóstico: tablas cargadas desde el repositorio", expanded=False):
     for clave, df in mapeo.items():
-        st.write(
-            f"**{ARCHIVOS_CSV[clave]}** (`{clave}`): {df.shape[0]} filas × {df.shape[1]} columnas — "
-            f"columnas: `{list(df.columns)}`"
+        st.success(
+            f"✅ *{ARCHIVOS_CSV[clave]}* (`{clave}`) — {df.shape[0]} filas × {df.shape[1]} columnas | "
+            f"columnas: {list(df.columns)}"
         )
 
 df_elec_raw = mapeo["consumo_electricidad"]
@@ -369,7 +325,7 @@ df_int_gas = mapeo["intermedia_gas"]
 # --- Barra lateral ---
 st.sidebar.title("Navegación")
 opcion = st.sidebar.radio(
-    "Vista",
+    "Selecciona una vista:",
     [
         "Inicio & KPIs",
         "Consumo Eléctrico",
@@ -379,18 +335,18 @@ opcion = st.sidebar.radio(
 )
 
 if opcion == "Inicio & KPIs":
-    st.subheader("Estado General del Sistema")
+    st.subheader("📍 Estado General del Sistema")
     col1, col2, col3 = st.columns(3)
     col1.metric("Facultades Monitoreadas", "17")
     col2.metric("Fuentes Energéticas", "Electricidad y Gas")
-    col3.metric("Período Comparativo", "2019 vs. 2025")
+    col3.metric("Período Comparativo", "2019 vs 2025")
     st.info(
-        "Seleccioná una vista en la barra lateral para consultar consumo eléctrico, "
-        "consumo de gas o indicadores por superficie cubierta."
+        "Usa el menú lateral para explorar el consumo eléctrico, el consumo de gas "
+        "y el indicador por m² cubierto."
     )
 
 elif opcion == "Consumo Eléctrico":
-    st.subheader("Consumo Eléctrico Ajustado (2019 vs. 2025)")
+    st.subheader("⚡ Consumo Eléctrico Ajustado")
     try:
         df_elec = preparar_datos(
             df_elec_raw,
@@ -406,102 +362,77 @@ elif opcion == "Consumo Eléctrico":
         st.warning("No se encontraron registros eléctricos para las facultades 3001–3017.")
         st.stop()
 
-    df_ambos = df_elec[df_elec["ano"].isin(ANIOS_OBJETIVO)].copy()
-    if df_ambos.empty:
+    anios_disponibles = sorted(a for a in df_elec["ano"].unique() if a in ANIOS_OBJETIVO)
+    if not anios_disponibles:
         st.warning(
             f"No hay datos eléctricos para {ANIOS_OBJETIVO}. "
             f"Años hallados: {sorted(df_elec['ano'].unique())}"
         )
         st.stop()
 
+    anio_sel = st.selectbox(
+        "Selecciona un año:", anios_disponibles, index=len(anios_disponibles) - 1
+    )
+    df_anio = df_elec[df_elec["ano"] == anio_sel]
+
     df_agrupado = (
-        df_ambos.groupby(["facultad", "ano"], as_index=False)["consumo_ajustado"]
+        df_anio.groupby("facultad", as_index=False)["consumo_ajustado"]
         .sum()
+        .sort_values(by="consumo_ajustado", ascending=True)
     )
-    orden_facultades = (
-        df_agrupado.groupby("facultad")["consumo_ajustado"]
-        .sum()
-        .sort_values(ascending=True)
-        .index.tolist()
-    )
-    df_agrupado["ano_str"] = df_agrupado["ano"].astype(str)
 
     fig_bar = px.bar(
         df_agrupado,
         x="consumo_ajustado",
         y="facultad",
         color="facultad",
-        pattern_shape="ano_str",
-        barmode="group",
         orientation="h",
-        category_orders={"facultad": orden_facultades, "ano_str": ["2019", "2025"]},
+        category_orders={"facultad": df_agrupado["facultad"].tolist()},
         color_discrete_map=PALETA_FACULTADES,
-        hover_data={"ano_str": True, "consumo_ajustado": ":,.2f"},
-        labels={
-            "consumo_ajustado": "Consumo Ajustado (kWh)",
-            "facultad": "Facultad",
-            "ano_str": "Año",
-        },
+        title=f"Consumo Eléctrico Ajustado por Facultad ({anio_sel})",
+        labels={"consumo_ajustado": "Consumo Ajustado (kWh)", "facultad": "Facultad"},
     )
-    fig_bar.update_traces(marker_line_width=0.5, marker_line_color="#FFFFFF")
-    fig_bar = estilizar_figura(
-        fig_bar,
-        titulo="Consumo Eléctrico Ajustado por Facultad (2019 vs. 2025)",
-        x_titulo="Consumo Ajustado (kWh)",
-        y_titulo="",
-    )
+    fig_bar.update_layout(showlegend=False)
+    fig_bar = aplicar_fondo_negro(fig_bar)
     st.plotly_chart(fig_bar, use_container_width=True)
 
-    st.divider()
-    st.subheader("Evolución Mensual por Dependencia")
-
-    facultades_disponibles = sorted(df_ambos["facultad"].dropna().unique())
-    facultad_sel = st.selectbox(
-        "Buscar y seleccionar dependencia:",
-        options=facultades_disponibles,
-        index=0,
-    )
-
-    df_fac = df_ambos[df_ambos["facultad"] == facultad_sel]
-    if "mes" in df_fac.columns and (df_fac["mes"] > 0).any():
+    if "mes" in df_anio.columns and (df_anio["mes"] > 0).any():
+        facultades_mes = sorted(
+            df_anio[df_anio["mes"] > 0]["facultad"].dropna().unique()
+        )
+        facultad_sel = st.selectbox(
+            "Buscar o seleccionar dependencia para el gráfico de líneas:",
+            options=facultades_mes,
+            index=0,
+        )
         df_mensual = (
-            df_fac[df_fac["mes"] > 0]
-            .groupby(["mes", "ano"], as_index=False)["consumo_ajustado"]
+            df_anio[(df_anio["mes"] > 0) & (df_anio["facultad"] == facultad_sel)]
+            .groupby(["mes", "facultad"], as_index=False)["consumo_ajustado"]
             .sum()
             .sort_values(by="mes")
         )
-        df_mensual["ano_str"] = df_mensual["ano"].astype(str)
-        color_fac = PALETA_FACULTADES.get(facultad_sel, "#1F4E78")
-
+        color_fac = PALETA_FACULTADES.get(facultad_sel, "#4EA8DE")
         fig_line = px.line(
             df_mensual,
             x="mes",
             y="consumo_ajustado",
-            line_dash="ano_str",
             markers=True,
-            color_discrete_sequence=[color_fac],
-            labels={
-                "consumo_ajustado": "Consumo Ajustado (kWh)",
-                "mes": "Mes",
-                "ano_str": "Año",
-            },
+            title=f"Evolución Mensual del Consumo Eléctrico — {facultad_sel} ({anio_sel})",
+            labels={"consumo_ajustado": "Consumo Ajustado (kWh)", "mes": "Mes"},
         )
-        fig_line.update_traces(line=dict(color=color_fac, width=2.5), marker=dict(color=color_fac, size=7))
-        fig_line.update_xaxes(dtick=1)
-        fig_line = estilizar_figura(
-            fig_line,
-            titulo=f"Evolución Mensual — {facultad_sel}",
-            x_titulo="Mes",
-            y_titulo="Consumo Ajustado (kWh)",
+        fig_line.update_traces(
+            line=dict(color=color_fac, width=2.5),
+            marker=dict(color=color_fac, size=8),
         )
+        fig_line = aplicar_fondo_negro(fig_line)
         st.plotly_chart(fig_line, use_container_width=True)
     else:
         st.caption(
-            f"Los datos de {facultad_sel} corresponden a totales anuales consolidados (sin desagregación mensual)."
+            f"ℹ️ Los datos del año {anio_sel} corresponden a totales anuales consolidados (Mes = 0)."
         )
 
 elif opcion == "Consumo de Gas":
-    st.subheader("Consumo de Gas Ajustado (2019 vs. 2025)")
+    st.subheader("🔥 Consumo de Gas Ajustado (2019 vs 2025)")
     try:
         df_gas = preparar_datos(
             df_gas_raw,
@@ -530,12 +461,6 @@ elif opcion == "Consumo de Gas":
         )
         st.stop()
 
-    orden_gas = (
-        df_comp.groupby("facultad")["consumo_ajustado"]
-        .sum()
-        .sort_values(ascending=True)
-        .index.tolist()
-    )
     df_comp["ano_label"] = df_comp["ano"].astype(str)
 
     fig_comp = px.bar(
@@ -544,25 +469,19 @@ elif opcion == "Consumo de Gas":
         y="facultad",
         color="ano_label",
         barmode="group",
-        orientation="h",
-        category_orders={"facultad": orden_gas, "ano_label": ["2019", "2025"]},
-        color_discrete_map={"2019": "#9BB7D4", "2025": "#1F4E78"},
+        title="Comparativa de Consumo de Gas Ajustado: 2019 vs 2025",
         labels={
             "consumo_ajustado": "Consumo Ajustado (m³)",
             "facultad": "Facultad",
             "ano_label": "Año",
         },
+        color_discrete_map={"2019": "#A6C0E5", "2025": "#336699"},
     )
-    fig_comp = estilizar_figura(
-        fig_comp,
-        titulo="Comparativa de Consumo de Gas Ajustado: 2019 vs. 2025",
-        x_titulo="Consumo Ajustado (m³)",
-        y_titulo="",
-    )
+    fig_comp = aplicar_fondo_negro(fig_comp)
     st.plotly_chart(fig_comp, use_container_width=True)
 
 elif opcion == "Indicadores Eficiencia (m²)":
-    st.subheader("Consumo Eléctrico Específico por m² Cubierto (2025)")
+    st.subheader("📊 Consumo Eléctrico Específico por m² Cubierto (2025)")
     try:
         df_elec = preparar_datos(
             df_elec_raw,
@@ -598,18 +517,15 @@ elif opcion == "Indicadores Eficiencia (m²)":
         orientation="h",
         category_orders={"facultad": df_kwh["facultad"].tolist()},
         color_discrete_map=PALETA_FACULTADES,
+        title="Consumo Específico Eléctrico (kWh / m²) — Año 2025",
         labels={"kwh_m2": "kWh / m² cubierto", "facultad": "Facultad"},
     )
+    fig_eff.update_layout(showlegend=False)
     fig_eff.add_vline(
         x=media_unlp,
         line_dash="dash",
-        line_color="#C53030",
+        line_color="red",
         annotation_text=f"Media: {media_unlp:.2f} kWh/m²",
     )
-    fig_eff = estilizar_figura(
-        fig_eff,
-        titulo="Consumo Específico Eléctrico (kWh / m²) — Año 2025",
-        x_titulo="kWh / m² cubierto",
-        y_titulo="",
-    )
+    fig_eff = aplicar_fondo_negro(fig_eff)
     st.plotly_chart(fig_eff, use_container_width=True)
