@@ -208,6 +208,38 @@ MAPA_NOMBRE_A_ID = {
     for dep_id, nombre in NOMBRES_FACULTADES.items()
 }
 
+REGLAS_PALABRAS_CLAVE: list[tuple[list[str], int]] = [
+    (["arquitect", "urbanism", "fau"], 3001),
+    (["bellas artes", "artes", "fda", "fba"], 3002),
+    (["agrari", "forestal", "fcaif"], 3003),
+    (["astronom", "geofis", "fcag"], 3004),
+    (["economic", "fce"], 3005),
+    (["exact", "fce"], 3006),
+    (["juridic", "sociales", "derecho", "fcjs"], 3007),
+    (["medic", "fcm"], 3008),
+    (["natural", "museo", "fcnym"], 3009),
+    (["veterinari", "fcv"], 3010),
+    (["humanidad", "educacion", "fahce"], 3011),
+    (["informatic", "info"], 3012),
+    (["ingenier", "ing"], 3013),
+    (["odontolog", "folp"], 3014),
+    (["periodism", "comunicacion", "fpycs"], 3015),
+    (["psicolog", "psi"], 3016),
+    (["trabajo social", "fts"], 3017),
+]
+
+
+def _coincidir_id_por_texto(valor: str) -> float:
+    norm = _normalizar_texto_clave(valor)
+    if not norm or norm in ("nan", "none", "null"):
+        return float("nan")
+    if norm in MAPA_NOMBRE_A_ID:
+        return float(MAPA_NOMBRE_A_ID[norm])
+    for claves, dep_id in REGLAS_PALABRAS_CLAVE:
+        if any(k in norm for k in claves):
+            return float(dep_id)
+    return float("nan")
+
 
 def _normalizar_nombre_archivo(nombre: str) -> str:
     n = _quitar_acentos(nombre.lower().strip())
@@ -287,8 +319,7 @@ def _resolver_columna(
 
 def _resolver_id_dependencia(serie: pd.Series) -> pd.Series:
     num = a_numero(serie)
-    texto_norm = serie.astype(str).map(_normalizar_texto_clave)
-    mapeado = texto_norm.map(MAPA_NOMBRE_A_ID)
+    mapeado = serie.astype(str).map(_coincidir_id_por_texto)
     return num.fillna(mapeado)
 
 
@@ -461,7 +492,9 @@ def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
     ].sum()
 
 
-def _preparar_construcciones(df_construcciones: pd.DataFrame) -> pd.DataFrame:
+def _preparar_construcciones(
+    df_construcciones: pd.DataFrame,
+) -> tuple[pd.DataFrame, list[str]]:
     df_c = df_construcciones.copy()
     dep_col = _resolver_columna(
         df_c,
@@ -469,11 +502,24 @@ def _preparar_construcciones(df_construcciones: pd.DataFrame) -> pd.DataFrame:
         subcadenas=["dependenc"],
     )
     if not dep_col:
-        return pd.DataFrame(columns=["id_dependencias", "facultad", "cantidad_construcciones"])
+        return (
+            pd.DataFrame(columns=["id_dependencias", "facultad", "cantidad_construcciones"]),
+            [],
+        )
 
-    df_c["id_dependencias"] = _resolver_id_dependencia(df_c[dep_col])
-    df_c = df_c.dropna(subset=["id_dependencias"]).copy()
-    df_c["id_dependencias"] = df_c["id_dependencias"].astype(int)
+    df_c["_dep_resuelto"] = _resolver_id_dependencia(df_c[dep_col])
+    sin_mapear = sorted(
+        {
+            str(val).strip()
+            for val, dep_val in zip(df_c[dep_col], df_c["_dep_resuelto"])
+            if pd.isna(dep_val)
+            and str(val).strip()
+            and str(val).strip().lower() not in ("nan", "none", "null")
+        }
+    )
+
+    df_c = df_c.dropna(subset=["_dep_resuelto"]).copy()
+    df_c["id_dependencias"] = df_c["_dep_resuelto"].astype(int)
     df_c = df_c[df_c["id_dependencias"].between(3001, 3017)].copy()
 
     col_cant = _resolver_columna(
@@ -512,7 +558,7 @@ def _preparar_construcciones(df_construcciones: pd.DataFrame) -> pd.DataFrame:
             )
 
     res["facultad"] = res["id_dependencias"].map(NOMBRES_FACULTADES)
-    return res
+    return res, sin_mapear
 
 
 def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False, altura: int | None = None):
@@ -831,10 +877,10 @@ if opcion == "Inicio & KPIs":
         if df_ocup_raw is not None and not df_ocup_raw.empty
         else pd.DataFrame()
     )
-    df_const_ok = (
+    df_const_ok, _ = (
         _preparar_construcciones(df_const_raw)
         if df_const_raw is not None and not df_const_raw.empty
-        else pd.DataFrame()
+        else (pd.DataFrame(), [])
     )
 
     sup_total = sum(SUPERFICIES_CUBIERTAS.values())
@@ -1176,9 +1222,13 @@ elif opcion == "Cantidad de Construcciones":
         )
         st.caption(f"Archivos detectados en el directorio de la app: {archivos_detectados}")
     else:
-        df_const = _preparar_construcciones(df_const_raw).sort_values(
-            by="cantidad_construcciones", ascending=True
-        )
+        df_const, sin_mapear = _preparar_construcciones(df_const_raw)
+        df_const = df_const.sort_values(by="cantidad_construcciones", ascending=True)
+
+        if sin_mapear:
+            with st.expander("⚠️ Dependencias sin asignar a códigos 3001–3017", expanded=False):
+                st.write(sin_mapear)
+
         if df_const.empty:
             st.warning(
                 f"Se leyó **{ARCHIVOS_CSV['construcciones']}**, pero no hubo coincidencias válidas para las facultades 3001–3017."
