@@ -593,7 +593,7 @@ def render_vista_consumo(
 # INTERFAZ PRINCIPAL
 # ============================================================
 
-st.title("⚡ Gestión y Análisis de Consumo Energético — UNLP")
+st.title("⚡ Gestión del Consumo Energético — UNLP")
 st.markdown("Dashboard conectado a los archivos CSV del repositorio en GitHub.")
 
 if "cache_version" not in st.session_state:
@@ -656,7 +656,7 @@ opcion = st.sidebar.radio(
 )
 
 if opcion == "Inicio & KPIs":
-    st.subheader("📍 Estado General del Sistema")
+    st.subheader("🏨 Estado General del Sistema")
     col1, col2, col3 = st.columns(3)
     col1.metric("Facultades Monitoreadas", "17")
     col2.metric("Fuentes Energéticas", "Electricidad y Gas")
