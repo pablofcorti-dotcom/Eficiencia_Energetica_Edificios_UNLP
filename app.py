@@ -14,6 +14,7 @@ st.set_page_config(
 )
 
 ANIOS_OBJETIVO = [2019, 2025]
+AZUL_MARINO = "#1F4E78"
 
 ARCHIVOS_CSV = {
     "consumo_electricidad": "01.Consumo Electricidad.csv",
@@ -385,12 +386,11 @@ elif opcion == "Consumo Eléctrico":
         df_agrupado,
         x="consumo_ajustado",
         y="facultad",
-        color="facultad",
         orientation="h",
         category_orders={"facultad": df_agrupado["facultad"].tolist()},
-        color_discrete_map=PALETA_FACULTADES,
         title=f"Consumo Eléctrico Ajustado por Facultad ({anio_sel})",
         labels={"consumo_ajustado": "Consumo Ajustado (kWh)", "facultad": "Facultad"},
+        color_discrete_sequence=[AZUL_MARINO],
     )
     fig_bar.update_layout(showlegend=False)
     fig_bar = aplicar_fondo_negro(fig_bar)
@@ -400,32 +400,38 @@ elif opcion == "Consumo Eléctrico":
         facultades_mes = sorted(
             df_anio[df_anio["mes"] > 0]["facultad"].dropna().unique()
         )
-        facultad_sel = st.selectbox(
-            "Buscar o seleccionar dependencia para el gráfico de líneas:",
+        facultades_sel = st.multiselect(
+            "Selecciona una o varias facultades para comparar el consumo mensual:",
             options=facultades_mes,
-            index=0,
+            default=[facultades_mes[0]] if facultades_mes else [],
         )
-        df_mensual = (
-            df_anio[(df_anio["mes"] > 0) & (df_anio["facultad"] == facultad_sel)]
-            .groupby(["mes", "facultad"], as_index=False)["consumo_ajustado"]
-            .sum()
-            .sort_values(by="mes")
-        )
-        color_fac = PALETA_FACULTADES.get(facultad_sel, "#4EA8DE")
-        fig_line = px.line(
-            df_mensual,
-            x="mes",
-            y="consumo_ajustado",
-            markers=True,
-            title=f"Evolución Mensual del Consumo Eléctrico — {facultad_sel} ({anio_sel})",
-            labels={"consumo_ajustado": "Consumo Ajustado (kWh)", "mes": "Mes"},
-        )
-        fig_line.update_traces(
-            line=dict(color=color_fac, width=2.5),
-            marker=dict(color=color_fac, size=8),
-        )
-        fig_line = aplicar_fondo_negro(fig_line)
-        st.plotly_chart(fig_line, use_container_width=True)
+        if facultades_sel:
+            df_mensual = (
+                df_anio[
+                    (df_anio["mes"] > 0) & (df_anio["facultad"].isin(facultades_sel))
+                ]
+                .groupby(["mes", "facultad"], as_index=False)["consumo_ajustado"]
+                .sum()
+                .sort_values(by="mes")
+            )
+            fig_line = px.line(
+                df_mensual,
+                x="mes",
+                y="consumo_ajustado",
+                color="facultad",
+                markers=True,
+                title=f"Comparativa Mensual de Consumo Eléctrico ({anio_sel})",
+                labels={
+                    "consumo_ajustado": "Consumo Ajustado (kWh)",
+                    "mes": "Mes",
+                    "facultad": "Facultad",
+                },
+            )
+            fig_line.update_xaxes(dtick=1)
+            fig_line = aplicar_fondo_negro(fig_line)
+            st.plotly_chart(fig_line, use_container_width=True)
+        else:
+            st.info("Seleccioná al menos una facultad para visualizar la evolución mensual.")
     else:
         st.caption(
             f"ℹ️ Los datos del año {anio_sel} corresponden a totales anuales consolidados (Mes = 0)."
@@ -513,12 +519,11 @@ elif opcion == "Indicadores Eficiencia (m²)":
         df_kwh,
         x="kwh_m2",
         y="facultad",
-        color="facultad",
         orientation="h",
         category_orders={"facultad": df_kwh["facultad"].tolist()},
-        color_discrete_map=PALETA_FACULTADES,
         title="Consumo Específico Eléctrico (kWh / m²) — Año 2025",
         labels={"kwh_m2": "kWh / m² cubierto", "facultad": "Facultad"},
+        color_discrete_sequence=[AZUL_MARINO],
     )
     fig_eff.update_layout(showlegend=False)
     fig_eff.add_vline(
