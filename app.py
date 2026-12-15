@@ -25,6 +25,7 @@ ARCHIVOS_CSV = {
     "consumo_gas": "02.Consumo Gas.csv",
     "intermedia_gas": "02.Tabla Intermedia Gas.csv",
     "construcciones": "03.Construcciones.csv",
+    "sedes": "04.Sedes.csv",
 }
 
 NOMBRES_FACULTADES = {
@@ -459,6 +460,126 @@ def preparar_datos(
     return df
 
 
+def preparar_consumo_por_sede(
+    df_consumo: pd.DataFrame,
+    df_intermedia: pd.DataFrame,
+    df_sedes: pd.DataFrame,
+    col_consumo: str,
+    col_medidor: str,
+) -> pd.DataFrame:
+    """Cruza consumo + intermedia + sedes para desagregar cada dependencia por sede."""
+    df_c = df_consumo.copy()
+    df_i = df_intermedia.copy()
+    df_s = df_sedes.copy()
+
+    es_gas = "gas" in col_medidor or "gas" in col_consumo
+    tipo_tag = "gas" if es_gas else "elec"
+
+    med_c = _resolver_columna(
+        df_c,
+        [col_medidor, f"idmedidor{tipo_tag}", "idmedidor", "medidor", f"nromedidor{tipo_tag}", "nromedidor"],
+        subcadenas=["medidor"],
+    )
+    med_i = _resolver_columna(
+        df_i,
+        [col_medidor, f"idmedidor{tipo_tag}", "idmedidor", "medidor", f"nromedidor{tipo_tag}", "nromedidor"],
+        subcadenas=["medidor"],
+    )
+    dep_i = _resolver_columna(
+        df_i,
+        ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
+        subcadenas=["dependenc"],
+    )
+    cons_c = _resolver_columna(
+        df_c,
+        [col_consumo, f"consumo{tipo_tag}", "consumo", "total", "valor"],
+        subcadenas=["consumo"],
+    )
+
+    if not med_c or not med_i or not dep_i or not cons_c:
+        return pd.DataFrame()
+
+    sede_i = _resolver_columna(df_i, ["idsedes", "idsede", "sede", "sedes", "nombresede"], subcadenas=["sede"])
+    sede_s_id = _resolver_columna(df_s, ["idsedes", "idsede", "idsede", "id"], subcadenas=["sede"])
+    sede_s_nom = _resolver_columna(
+        df_s,
+        ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
+    )
+    dep_s = _resolver_columna(
+        df_s,
+        ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
+        subcadenas=["dependenc"],
+    )
+
+    df_c["_medidor_clave"] = a_numero(df_c[med_c])
+    df_i["_medidor_clave"] = a_numero(df_i[med_i])
+    df_i["_dep_id"] = _resolver_id_dependencia(df_i[dep_i])
+
+    cob_col = _resolver_columna(
+        df_i,
+        ["porcentajecobertura", "cobertura", "factor", "ponderacion"],
+        subcadenas=["cobert"],
+    )
+    df_i["_factor"] = limpiar_cobertura(df_i[cob_col]) if cob_col else 1.0
+
+    # Si la intermedia trae directamente la sede del medidor, la usamos; si no, cruzamos con SEDES
+    if sede_i:
+        df_i["_sede_ref"] = df_i[sede_i].astype(str).str.strip()
+        if sede_s_id and sede_s_nom:
+            mapa_sedes = dict(
+                zip(
+                    df_s[sede_s_id].astype(str).str.strip(),
+                    df_s[sede_s_nom].astype(str).str.strip(),
+                )
+            )
+            df_i["sede"] = df_i["_sede_ref"].map(mapa_sedes).fillna(df_i["_sede_ref"])
+        else:
+            df_i["sede"] = df_i["_sede_ref"]
+    else:
+        if not sede_s_nom:
+            return pd.DataFrame()
+        if sede_s_id and sede_s_id in df_i.columns:
+            df_s["_sede_join"] = df_s[sede_s_id].astype(str).str.strip()
+            df_i = df_i.merge(
+                df_s[["_sede_join", sede_s_nom]].drop_duplicates(),
+                left_on=sede_s_id,
+                right_on="_sede_join",
+                how="left",
+            )
+            df_i["sede"] = df_i[sede_s_nom].astype(str).str.strip()
+        elif dep_s:
+            df_s["_dep_join"] = _resolver_id_dependencia(df_s[dep_s])
+            sedes_por_dep = (
+                df_s.dropna(subset=["_dep_join"])
+                .groupby("_dep_join", as_index=False)[sede_s_nom]
+                .agg(lambda s: " / ".join(sorted({str(x).strip() for x in s if str(x).strip()})))
+                .rename(columns={sede_s_nom: "sede"})
+            )
+            df_i = df_i.merge(sedes_por_dep, left_on="_dep_id", right_on="_dep_join", how="left")
+        else:
+            return pd.DataFrame()
+
+    df_i["sede"] = df_i["sede"].replace({"": pd.NA, "nan": pd.NA, "None": pd.NA})
+    df_i = df_i.dropna(subset=["_medidor_clave", "_dep_id", "sede"])
+
+    df = df_c.merge(
+        df_i[["_medidor_clave", "_dep_id", "sede", "_factor"]],
+        on="_medidor_clave",
+        how="inner",
+    )
+    df["id_dependencias"] = df["_dep_id"].astype(int)
+    df = df[df["id_dependencias"].between(3001, 3017)].copy()
+    df["facultad"] = df["id_dependencias"].map(NOMBRES_FACULTADES)
+
+    if "ano" in df.columns:
+        df["ano"] = a_numero(df["ano"])
+        df = df.dropna(subset=["ano"])
+        df["ano"] = df["ano"].astype(int)
+
+    df["consumo_ajustado"] = a_numero(df[cons_c], default=0.0) * df["_factor"]
+    return df
+
+
 def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
     df_o = df_ocupacion.copy()
     dep_col = _resolver_columna(
@@ -877,13 +998,11 @@ with st.expander("🔍 Diagnóstico: tablas cargadas desde el repositorio", expa
             f"columnas: {list(df.columns)}"
         )
     if "ocupacion" not in mapeo:
-        st.warning(
-            f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['ocupacion']}* en el repositorio."
-        )
+        st.warning(f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['ocupacion']}* en el repositorio.")
     if "construcciones" not in mapeo:
-        st.warning(
-            f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['construcciones']}* en el repositorio."
-        )
+        st.warning(f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['construcciones']}* en el repositorio.")
+    if "sedes" not in mapeo:
+        st.warning(f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['sedes']}* en el repositorio.")
 
 df_elec_raw = mapeo["consumo_electricidad"]
 df_int_elec = mapeo["intermedia_electricidad"]
@@ -891,6 +1010,7 @@ df_gas_raw = mapeo["consumo_gas"]
 df_int_gas = mapeo["intermedia_gas"]
 df_ocup_raw = mapeo.get("ocupacion")
 df_const_raw = mapeo.get("construcciones")
+df_sedes_raw = mapeo.get("sedes")
 
 # --- Barra lateral ---
 st.sidebar.title("Navegación")
@@ -900,6 +1020,7 @@ opcion = st.sidebar.radio(
         "Inicio & KPIs",
         "Consumo Eléctrico",
         "Consumo de Gas",
+        "Consumo por Sede",
         "Indicadores Eficiencia (m²)",
         "Cantidad de Construcciones",
     ],
@@ -1024,10 +1145,10 @@ if opcion == "Inicio & KPIs":
         st.markdown(
             """
             <div class="kpi-card">
-                <div class="kpi-card-title">📊 Indicadores Eficiencia (m²)</div>
+                <div class="kpi-card-title">🏢 Consumo por Sede</div>
                 <div class="kpi-card-desc">
-                    Consultá los indicadores específicos en kWh/m² cubierto y kWh/Estudiante
-                    por facultad.
+                    Desagregá el consumo de electricidad y gas de cada dependencia entre sus sedes
+                    para ver cuál consume más.
                 </div>
             </div>
             """,
@@ -1057,8 +1178,9 @@ if opcion == "Inicio & KPIs":
         if not df_const_ok.empty
         else "Pendiente de subir (03.Construcciones.csv)"
     )
+    estado_sedes = "Cargado" if df_sedes_raw is not None and not df_sedes_raw.empty else "Pendiente de subir (04.Sedes.csv)"
     st.caption(
-        f"Estado de fuentes: Electricidad y Gas cargados · Ocupación: {estado_ocup} · Construcciones: {estado_const}."
+        f"Estado de fuentes: Electricidad y Gas cargados · Ocupación: {estado_ocup} · Construcciones: {estado_const} · Sedes: {estado_sedes}."
     )
 
 elif opcion == "Consumo Eléctrico":
@@ -1084,6 +1206,91 @@ elif opcion == "Consumo de Gas":
         etiqueta_sin_datos="No se encontraron registros de gas para las facultades 3001–3017.",
         excluir_2019_en_lineas=True,
     )
+
+elif opcion == "Consumo por Sede":
+    st.subheader("🏢 Desagregación del Consumo por Sede")
+
+    if df_sedes_raw is None or df_sedes_raw.empty:
+        st.info(
+            f"Subí el archivo **{ARCHIVOS_CSV['sedes']}** (o `SEDES.csv`) al repositorio para desagregar "
+            "el consumo de cada dependencia por sede."
+        )
+    else:
+        tipo_energia = st.radio(
+            "Energía a analizar:",
+            ["Electricidad (kWh)", "Gas (m³)"],
+            horizontal=True,
+            key="sede_tipo_energia",
+        )
+        if tipo_energia.startswith("Electricidad"):
+            df_sede_prep = preparar_consumo_por_sede(
+                df_elec_raw, df_int_elec, df_sedes_raw, "consumo_electricidad", "id_medidor_electricidad"
+            )
+            unidad_sede = "kWh"
+        else:
+            df_sede_prep = preparar_consumo_por_sede(
+                df_gas_raw, df_int_gas, df_sedes_raw, "consumo_gas", "id_medidor_gas"
+            )
+            unidad_sede = "m³"
+
+        if df_sede_prep.empty:
+            st.warning(
+                "No se pudo vincular el consumo con sedes. Revisá que exista la columna de sede en la tabla intermedia o en el CSV de sedes."
+            )
+            st.caption(f"Columnas detectadas en SEDES: {list(df_sedes_raw.columns)}")
+        else:
+            facultades_disp = sorted(df_sede_prep["facultad"].dropna().unique())
+            fac_sel = st.selectbox("Seleccioná una dependencia / facultad:", options=facultades_disp)
+
+            df_fac = df_sede_prep[df_sede_prep["facultad"] == fac_sel].copy()
+            if "ano" in df_fac.columns and not df_fac["ano"].dropna().empty:
+                anios_sede = sorted(a for a in df_fac["ano"].unique() if a in ANIOS_OBJETIVO) or sorted(df_fac["ano"].unique())
+                anio_sel = st.selectbox("Año:", options=anios_sede, index=len(anios_sede) - 1)
+                df_fac = df_fac[df_fac["ano"] == anio_sel]
+
+            df_por_sede = (
+                df_fac.groupby("sede", as_index=False)["consumo_ajustado"]
+                .sum()
+                .sort_values(by="consumo_ajustado", ascending=True)
+            )
+            total_dep = float(df_por_sede["consumo_ajustado"].sum())
+            cant_sedes = len(df_por_sede)
+
+            if cant_sedes == 1:
+                st.info(f"**{fac_sel}** cuenta con **1 sola sede** en este registro: el consumo de la sede coincide con el total de la dependencia.")
+            else:
+                sede_top = df_por_sede.iloc[-1]
+                pct_top = (float(sede_top["consumo_ajustado"]) / total_dep * 100) if total_dep > 0 else 0
+                st.success(
+                    f"**{fac_sel}** tiene **{cant_sedes} sedes**. La de mayor consumo es **{sede_top['sede']}** "
+                    f"con **{sede_top['consumo_ajustado']:,.1f} {unidad_sede}** ({pct_top:.1f}% del total)."
+                )
+
+            df_por_sede["porcentaje"] = (
+                df_por_sede["consumo_ajustado"] / total_dep * 100 if total_dep > 0 else 0.0
+            )
+
+            fig_sede = px.bar(
+                df_por_sede,
+                x="consumo_ajustado",
+                y="sede",
+                orientation="h",
+                category_orders={"sede": df_por_sede["sede"].tolist()},
+                title=f"Consumo por Sede — {fac_sel}",
+                labels={"consumo_ajustado": f"Consumo Ajustado ({unidad_sede})", "sede": "Sede"},
+                color_discrete_sequence=[AZUL_MARINO],
+            )
+            fig_sede.update_layout(showlegend=False)
+            fig_sede = aplicar_estilo_grafico(fig_sede, es_barras_horizontales=True, altura=max(320, cant_sedes * 65 + 120))
+            st.plotly_chart(fig_sede, use_container_width=True)
+
+            st.dataframe(
+                df_por_sede.sort_values(by="consumo_ajustado", ascending=False)[
+                    ["sede", "consumo_ajustado", "porcentaje"]
+                ].rename(columns={"consumo_ajustado": f"Consumo ({unidad_sede})", "porcentaje": "% del Total"}),
+                use_container_width=True,
+                hide_index=True,
+            )
 
 elif opcion == "Indicadores Eficiencia (m²)":
     st.subheader("📊 Consumo Eléctrico Específico por m² Cubierto")
