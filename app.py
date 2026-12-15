@@ -1100,15 +1100,15 @@ st.sidebar.title("Navegación")
 opcion = st.sidebar.radio(
     "Selecciona una vista:",
     [
-        "Datos Globales",
+        "Inicio & KPIs",
         "Consumo Eléctrico",
         "Consumo de Gas",
-        "Indicadores Eficiencia",
+        "Indicadores Eficiencia (m²)",
         "Cantidad de Construcciones",
     ],
 )
 
-if opcion == "Datos globales":
+if opcion == "Inicio & KPIs":
     st.subheader("📍 Panorama General del Sistema")
     st.caption(
         "Monitoreo energético y de ocupación para 17 facultades de la UNLP (códigos 3001–3017) en los años 2019 y 2025."
@@ -1283,14 +1283,14 @@ elif opcion == "Consumo de Gas":
         df_int=df_int_gas,
         col_consumo="consumo_gas",
         col_medidor="id_medidor_gas",
-        titulo_seccion="🔥 Consumo de Gas",
+        titulo_seccion="🔥 Consumo de Gas Ajustado",
         unidad="m³",
         etiqueta_sin_datos="No se encontraron registros de gas para las facultades 3001–3017.",
         excluir_2019_en_lineas=True,
     )
 
 elif opcion == "Indicadores Eficiencia (m²)":
-    st.subheader("📊 Consumo Eléctrico por m² Cubierto")
+    st.subheader("📊 Consumo Eléctrico Específico por m² Cubierto")
     try:
         df_elec = preparar_datos(
             df_elec_raw,
@@ -1334,7 +1334,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
     df_kwh["superficie_m2"] = df_kwh["id_dependencias"].map(SUPERFICIES_CUBIERTAS)
     df_kwh = df_kwh.dropna(subset=["superficie_m2"])
     df_kwh = df_kwh[df_kwh["superficie_m2"] > 0].copy()
-    df_kwh["kwh_m2"] = df_kwh["consumo"] / df_kwh["superficie_m2"]
+    df_kwh["kwh_m2"] = df_kwh["consumo_ajustado"] / df_kwh["superficie_m2"]
     df_kwh["ano_str"] = df_kwh["ano"].astype(str)
 
     orden_m2 = (
@@ -1358,7 +1358,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
                 "facultad": orden_m2,
                 "ano_str": [str(a) for a in sorted(anios_ef_sel)],
             },
-            title=f"Consumo Eléctrico (kWh / m²) — {anios_ef_txt}",
+            title=f"Consumo Específico Eléctrico (kWh / m²) — {anios_ef_txt}",
             labels={
                 "kwh_m2": "kWh / m² cubierto",
                 "facultad": "Facultad",
@@ -1374,7 +1374,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
             y="facultad",
             orientation="h",
             category_orders={"facultad": orden_m2},
-            title=f"Consumo Eléctrico (kWh / m²) — {anios_ef_txt}",
+            title=f"Consumo Específico Eléctrico (kWh / m²) — {anios_ef_txt}",
             labels={"kwh_m2": "kWh / m² cubierto", "facultad": "Facultad"},
             color_discrete_sequence=[AZUL_MARINO],
         )
@@ -1410,7 +1410,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
             )
         else:
             df_per_cap["kwh_estudiante"] = (
-                df_per_cap["consumo"] / df_per_cap["estudiantes_total"]
+                df_per_cap["consumo_ajustado"] / df_per_cap["estudiantes_total"]
             )
             orden_est = (
                 df_per_cap.groupby("facultad")["kwh_estudiante"]
