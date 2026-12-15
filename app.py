@@ -16,6 +16,7 @@ st.set_page_config(
 
 ANIOS_OBJETIVO = [2019, 2025]
 AZUL_MARINO = "#1F4E78"
+ESTADOS_ORDEN = ["Malo", "Regular", "Bueno", "Muy bueno"]
 
 ARCHIVOS_CSV = {
     "ocupacion": "00.Ocupacion.csv",
@@ -132,6 +133,27 @@ st.markdown(
             color: #9BA3B0 !important;
             line-height: 1.4;
         }
+        .estado-box {
+            background-color: #161B22;
+            border: 1px solid #262E3A;
+            border-top: 3px solid #1F4E78;
+            border-radius: 8px;
+            padding: 14px 12px;
+            text-align: center;
+            margin-bottom: 10px;
+        }
+        .estado-label {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: #C9D1D9 !important;
+            margin-bottom: 6px;
+        }
+        .estado-num {
+            font-size: 1.75rem;
+            font-weight: 700;
+            color: #FFFFFF !important;
+            line-height: 1.2;
+        }
         @media (max-width: 768px) {
             .block-container {
                 padding-top: 1rem;
@@ -239,6 +261,21 @@ def _coincidir_id_por_texto(valor: str) -> float:
         if any(k in norm for k in claves):
             return float(dep_id)
     return float("nan")
+
+
+def _normalizar_estado(valor: str) -> str | None:
+    norm = _normalizar_texto_clave(valor)
+    if not norm or norm in ("nan", "none", "null"):
+        return None
+    if "muy" in norm and "buen" in norm:
+        return "Muy bueno"
+    if "buen" in norm:
+        return "Bueno"
+    if "regular" in norm:
+        return "Regular"
+    if "mal" in norm:
+        return "Malo"
+    return None
 
 
 def _normalizar_nombre_archivo(nombre: str) -> str:
@@ -494,7 +531,7 @@ def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
 
 def _preparar_construcciones(
     df_construcciones: pd.DataFrame,
-) -> tuple[pd.DataFrame, list[str]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     df_c = df_construcciones.copy()
     dep_col = _resolver_columna(
         df_c,
@@ -504,6 +541,7 @@ def _preparar_construcciones(
     if not dep_col:
         return (
             pd.DataFrame(columns=["id_dependencias", "facultad", "cantidad_construcciones"]),
+            pd.DataFrame(columns=["id_dependencias", "facultad", "estado_norm", "cantidad"]),
             [],
         )
 
@@ -533,46 +571,47 @@ def _preparar_construcciones(
         ],
     )
     if col_cant:
-        df_c["cantidad_construcciones"] = a_numero(df_c[col_cant], default=0.0)
-        res = (
-            df_c.groupby("id_dependencias", as_index=False)["cantidad_construcciones"]
-            .sum()
-        )
+        df_c["_peso"] = a_numero(df_c[col_cant], default=1.0).fillna(1.0)
     else:
-        col_id_const = _resolver_columna(
-            df_c,
-            ["idconstrucciones", "idconstruccion", "id_construccion", "id"],
-            subcadenas=["construc"],
-        )
-        if col_id_const:
-            res = (
-                df_c.groupby("id_dependencias", as_index=False)[col_id_const]
-                .nunique()
-                .rename(columns={col_id_const: "cantidad_construcciones"})
-            )
-        else:
-            res = (
-                df_c.groupby("id_dependencias", as_index=False)
-                .size()
-                .rename(columns={"size": "cantidad_construcciones"})
-            )
+        df_c["_peso"] = 1.0
 
+    res = (
+        df_c.groupby("id_dependencias", as_index=False)["_peso"]
+        .sum()
+        .rename(columns={"_peso": "cantidad_construcciones"})
+    )
     res["facultad"] = res["id_dependencias"].map(NOMBRES_FACULTADES)
-    return res, sin_mapear
+
+    col_estado = _resolver_columna(df_c, ["estado", "estados"])
+    if col_estado:
+        df_c["estado_norm"] = df_c[col_estado].astype(str).map(_normalizar_estado)
+        df_est = (
+            df_c.dropna(subset=["estado_norm"])
+            .groupby(["id_dependencias", "estado_norm"], as_index=False)["_peso"]
+            .sum()
+            .rename(columns={"_peso": "cantidad"})
+        )
+        df_est["facultad"] = df_est["id_dependencias"].map(NOMBRES_FACULTADES)
+    else:
+        df_est = pd.DataFrame(columns=["id_dependencias", "facultad", "estado_norm", "cantidad"])
+
+    return res, df_est, sin_mapear
 
 
 def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False, altura: int | None = None):
+    blanco = "#FFFFFF"
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="#0E1117",
         plot_bgcolor="#0E1117",
+        font=dict(color=blanco),
         autosize=True,
         title=dict(
             y=0.96,
             x=0.0,
             xanchor="left",
             yanchor="top",
-            font=dict(size=15),
+            font=dict(size=15, color=blanco),
         ),
         margin=dict(
             l=10,
@@ -586,9 +625,25 @@ def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False, altura: in
             y=1.04,
             xanchor="left",
             x=0,
-            font=dict(size=11),
+            font=dict(size=11, color=blanco),
+            title=dict(font=dict(color=blanco)),
+        ),
+        xaxis=dict(
+            color=blanco,
+            tickfont=dict(color=blanco),
+            title=dict(font=dict(color=blanco)),
+            gridcolor="#262E3A",
+            linecolor="#4B5563",
+        ),
+        yaxis=dict(
+            color=blanco,
+            tickfont=dict(color=blanco),
+            title=dict(font=dict(color=blanco)),
+            gridcolor="#262E3A",
+            linecolor="#4B5563",
         ),
     )
+    fig.update_annotations(font=dict(color=blanco))
     if altura is not None:
         fig.update_layout(height=altura)
     elif es_barras_horizontales:
@@ -877,10 +932,10 @@ if opcion == "Inicio & KPIs":
         if df_ocup_raw is not None and not df_ocup_raw.empty
         else pd.DataFrame()
     )
-    df_const_ok, _ = (
+    df_const_ok, _, _ = (
         _preparar_construcciones(df_const_raw)
         if df_const_raw is not None and not df_const_raw.empty
-        else (pd.DataFrame(), [])
+        else (pd.DataFrame(), pd.DataFrame(), [])
     )
 
     sup_total = sum(SUPERFICIES_CUBIERTAS.values())
@@ -1124,8 +1179,9 @@ elif opcion == "Indicadores Eficiencia (m²)":
     fig_eff.add_vline(
         x=media_m2,
         line_dash="dash",
-        line_color="red",
+        line_color="#FF5555",
         annotation_text=f"Media: {media_m2:.2f} kWh/m²",
+        annotation_font_color="#FFFFFF",
     )
     fig_eff = aplicar_estilo_grafico(fig_eff, es_barras_horizontales=True)
     st.plotly_chart(fig_eff, use_container_width=True)
@@ -1200,8 +1256,9 @@ elif opcion == "Indicadores Eficiencia (m²)":
             fig_cap.add_vline(
                 x=media_est,
                 line_dash="dash",
-                line_color="red",
+                line_color="#FF5555",
                 annotation_text=f"Media: {media_est:.2f} kWh/Estudiante",
+                annotation_font_color="#FFFFFF",
             )
             fig_cap = aplicar_estilo_grafico(fig_cap, es_barras_horizontales=True)
             st.plotly_chart(fig_cap, use_container_width=True)
@@ -1222,7 +1279,7 @@ elif opcion == "Cantidad de Construcciones":
         )
         st.caption(f"Archivos detectados en el directorio de la app: {archivos_detectados}")
     else:
-        df_const, sin_mapear = _preparar_construcciones(df_const_raw)
+        df_const, df_estados, sin_mapear = _preparar_construcciones(df_const_raw)
         df_const = df_const.sort_values(by="cantidad_construcciones", ascending=True)
 
         if sin_mapear:
@@ -1235,12 +1292,13 @@ elif opcion == "Cantidad de Construcciones":
             )
             st.caption(f"Columnas detectadas: {list(df_const_raw.columns)}")
         else:
+            orden_const = df_const["facultad"].tolist()
             fig_const = px.bar(
                 df_const,
                 x="cantidad_construcciones",
                 y="facultad",
                 orientation="h",
-                category_orders={"facultad": df_const["facultad"].tolist()},
+                category_orders={"facultad": orden_const},
                 title="Cantidad de Construcciones por Dependencia",
                 labels={
                     "cantidad_construcciones": "Cantidad de Construcciones",
@@ -1250,12 +1308,53 @@ elif opcion == "Cantidad de Construcciones":
             )
             fig_const.update_layout(showlegend=False)
             fig_const = aplicar_estilo_grafico(fig_const, es_barras_horizontales=True)
-            st.plotly_chart(fig_const, use_container_width=True)
 
-            st.dataframe(
-                df_const[["facultad", "cantidad_construcciones"]].sort_values(
-                    by="cantidad_construcciones", ascending=False
-                ),
+            evento = st.plotly_chart(
+                fig_const,
                 use_container_width=True,
-                hide_index=True,
+                on_select="rerun",
+                selection_mode="points",
+                key="grafico_construcciones",
             )
+
+            facultad_seleccionada = orden_const[-1] if orden_const else None
+            if evento and evento.selection and evento.selection.points:
+                punto = evento.selection.points[0]
+                if "y" in punto and punto["y"] in orden_const:
+                    facultad_seleccionada = punto["y"]
+                elif "pointIndex" in punto:
+                    idx = int(punto["pointIndex"])
+                    if 0 <= idx < len(orden_const):
+                        facultad_seleccionada = orden_const[idx]
+
+            st.divider()
+            st.caption("Tocá una barra del diagrama para ver el estado de sus construcciones:")
+
+            if facultad_seleccionada:
+                total_fac = float(
+                    df_const[df_const["facultad"] == facultad_seleccionada][
+                        "cantidad_construcciones"
+                    ].sum()
+                )
+                st.markdown(
+                    f"### {facultad_seleccionada} — Total: {int(round(total_fac))}"
+                )
+
+                df_fac_est = df_estados[df_estados["facultad"] == facultad_seleccionada]
+                cols_est = st.columns(4)
+                for col_ui, nombre_estado in zip(cols_est, ESTADOS_ORDEN):
+                    cant_est = float(
+                        df_fac_est[df_fac_est["estado_norm"] == nombre_estado][
+                            "cantidad"
+                        ].sum()
+                    )
+                    with col_ui:
+                        st.markdown(
+                            f"""
+                            <div class="estado-box">
+                                <div class="estado-label">{nombre_estado}</div>
+                                <div class="estado-num">{int(round(cant_est))}</div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
