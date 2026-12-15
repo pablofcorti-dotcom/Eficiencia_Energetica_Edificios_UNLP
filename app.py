@@ -142,6 +142,22 @@ st.markdown(
             padding: 12px 16px;
             margin-bottom: 14px;
         }
+        .semaforo-box {
+            background-color: #161B22;
+            border: 1px solid #262E3A;
+            border-radius: 8px;
+            padding: 12px 16px;
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .semaforo-luz {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
         .estado-box {
             background-color: #161B22;
             border: 1px solid #262E3A;
@@ -475,6 +491,121 @@ def preparar_datos(
     return df
 
 
+def _preparar_consumo_sedes_dependencia(
+    df_consumo: pd.DataFrame,
+    df_intermedia: pd.DataFrame,
+    df_sedes: pd.DataFrame | None,
+    col_consumo: str,
+    col_medidor: str,
+) -> pd.DataFrame:
+    """Cruza consumo + intermedia + sedes para obtener consumo por sede dentro de cada dependencia."""
+    df_c = df_consumo.copy()
+    df_i = df_intermedia.copy()
+
+    es_gas = "gas" in col_medidor or "gas" in col_consumo
+    tipo_tag = "gas" if es_gas else "elec"
+
+    med_c = _resolver_columna(
+        df_c,
+        [col_medidor, f"idmedidor{tipo_tag}", "idmedidor", "medidor", f"nromedidor{tipo_tag}", "nromedidor"],
+        subcadenas=["medidor"],
+    )
+    med_i = _resolver_columna(
+        df_i,
+        [col_medidor, f"idmedidor{tipo_tag}", "idmedidor", "medidor", f"nromedidor{tipo_tag}", "nromedidor"],
+        subcadenas=["medidor"],
+    )
+    dep_i = _resolver_columna(
+        df_i,
+        ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
+        subcadenas=["dependenc"],
+    )
+    cons_c = _resolver_columna(
+        df_c,
+        [col_consumo, f"consumo{tipo_tag}", "consumo", "total", "valor"],
+        subcadenas=["consumo"],
+    )
+
+    if not med_c or not med_i or not dep_i or not cons_c:
+        return pd.DataFrame()
+
+    df_c["_medidor_clave"] = a_numero(df_c[med_c])
+    df_i["_medidor_clave"] = a_numero(df_i[med_i])
+    df_i["_dep_id"] = _resolver_id_dependencia(df_i[dep_i])
+
+    cob_col = _resolver_columna(
+        df_i,
+        ["porcentajecobertura", "cobertura", "factor", "ponderacion"],
+        subcadenas=["cobert"],
+    )
+    df_i["_factor"] = limpiar_cobertura(df_i[cob_col]) if cob_col else 1.0
+
+    sede_i = _resolver_columna(df_i, ["idsedes", "idsede", "sede", "sedes", "nombresede"], subcadenas=["sede"])
+
+    if df_sedes is not None and not df_sedes.empty:
+        df_s = df_sedes.copy()
+        sede_s_id = _resolver_columna(df_s, ["idsedes", "idsede", "id"], subcadenas=["sede"])
+        sede_s_nom = _resolver_columna(
+            df_s,
+            ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
+            subcadenas=["sede"],
+        ) or _resolver_columna(
+            df_s,
+            ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
+        )
+        dep_s = _resolver_columna(
+            df_s,
+            ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
+            subcadenas=["dependenc"],
+        )
+
+        if sede_i and sede_s_id and sede_s_nom:
+            mapa_id = dict(
+                zip(
+                    df_s[sede_s_id].astype(str).str.strip(),
+                    df_s[sede_s_nom].astype(str).str.strip(),
+                )
+            )
+            df_i["sede"] = df_i[sede_i].astype(str).str.strip().map(mapa_id).fillna(df_i[sede_i].astype(str).str.strip())
+        elif sede_i:
+            df_i["sede"] = df_i[sede_i].astype(str).str.strip()
+        elif dep_s and sede_s_nom:
+            df_s["_dep_s"] = _resolver_id_dependencia(df_s[dep_s])
+            sedes_agg = (
+                df_s.dropna(subset=["_dep_s"])
+                .groupby("_dep_s", as_index=False)[sede_s_nom]
+                .agg(lambda s: " / ".join(sorted({str(x).strip() for x in s if str(x).strip() and str(x).strip().lower() not in ("nan", "none", "null")})))
+                .rename(columns={sede_s_nom: "sede"})
+            )
+            df_i = df_i.merge(sedes_agg, left_on="_dep_id", right_on="_dep_s", how="left")
+        else:
+            return pd.DataFrame()
+    elif sede_i:
+        df_i["sede"] = df_i[sede_i].astype(str).str.strip()
+    else:
+        return pd.DataFrame()
+
+    df_i["sede"] = df_i["sede"].replace({"": pd.NA, "nan": pd.NA, "None": pd.NA})
+    df_i = df_i.dropna(subset=["_medidor_clave", "_dep_id", "sede"])
+
+    df = df_c.merge(
+        df_i[["_medidor_clave", "_dep_id", "sede", "_factor"]],
+        on="_medidor_clave",
+        how="inner",
+    )
+    df["id_dependencias"] = df["_dep_id"].astype(int)
+    df = df[df["id_dependencias"].between(3001, 3017)].copy()
+    df["facultad"] = df["id_dependencias"].map(NOMBRES_FACULTADES)
+
+    if "ano" in df.columns:
+        df["ano"] = a_numero(df["ano"])
+        df = df.dropna(subset=["ano"])
+        df["ano"] = df["ano"].astype(int)
+
+    df["consumo_ajustado"] = a_numero(df[cons_c], default=0.0) * df["_factor"]
+    return df
+
+
 def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
     df_o = df_ocupacion.copy()
     dep_col = _resolver_columna(
@@ -583,7 +714,6 @@ def _obtener_sedes_por_dependencia(
         if dep_s and sede_s:
             _registrar(df_sedes[dep_s], df_sedes[sede_s])
 
-        # Si SEDES no tiene dependencia pero sí ID_Sedes, intentar cruzar con construcciones o intermedias
         sede_id_s = _resolver_columna(df_sedes, ["idsedes", "idsede", "id"], subcadenas=["sede"])
         if not dep_s and sede_id_s and sede_s:
             mapa_id_a_sede = dict(
@@ -626,6 +756,61 @@ def _obtener_sedes_por_dependencia(
         else:
             resultado[nombre_fac] = []
     return resultado
+
+
+def _calcular_semaforo_eficiencia(
+    df_elec_raw: pd.DataFrame,
+    df_int_elec: pd.DataFrame,
+    facultad_nombre: str,
+) -> tuple[str, str, str]:
+    """Devuelve (color_hex, etiqueta_estado, detalle_texto) según kWh/m² frente a la media."""
+    try:
+        df_elec = preparar_datos(df_elec_raw, df_int_elec, "consumo_electricidad", "id_medidor_electricidad")
+    except Exception:
+        return ("#6B7280", "Sin indicador", "No se pudo calcular el indicador eléctrico por m².")
+
+    if df_elec.empty:
+        return ("#6B7280", "Sin indicador", "Sin datos eléctricos disponibles.")
+
+    anios_disp = [a for a in df_elec["ano"].unique() if a in ANIOS_OBJETIVO]
+    if anios_disp:
+        df_elec = df_elec[df_elec["ano"].isin(anios_disp)]
+
+    df_kwh = df_elec.groupby("id_dependencias", as_index=False)["consumo_ajustado"].sum()
+    df_kwh["facultad"] = df_kwh["id_dependencias"].map(NOMBRES_FACULTADES)
+    df_kwh["superficie_m2"] = df_kwh["id_dependencias"].map(SUPERFICIES_CUBIERTAS)
+    df_kwh = df_kwh.dropna(subset=["facultad", "superficie_m2"])
+    df_kwh = df_kwh[df_kwh["superficie_m2"] > 0].copy()
+    df_kwh["kwh_m2"] = df_kwh["consumo_ajustado"] / df_kwh["superficie_m2"]
+
+    if df_kwh.empty:
+        return ("#6B7280", "Sin indicador", "Sin superficie cubierta válida para calcular kWh/m².")
+
+    media_m2 = float(df_kwh["kwh_m2"].mean())
+    fila_fac = df_kwh[df_kwh["facultad"] == facultad_nombre]
+    if fila_fac.empty or media_m2 <= 0:
+        return ("#6B7280", "Sin indicador", f"Media general: {media_m2:.2f} kWh/m².")
+
+    val_fac = float(fila_fac["kwh_m2"].iloc[0])
+    ratio = val_fac / media_m2
+
+    if ratio <= 0.85:
+        return (
+            "#22C55E",
+            "Eficiencia Alta (Verde)",
+            f"{val_fac:.2f} kWh/m² — por debajo de la media ({media_m2:.2f} kWh/m²).",
+        )
+    if ratio <= 1.15:
+        return (
+            "#EAB308",
+            "Eficiencia Media (Amarillo)",
+            f"{val_fac:.2f} kWh/m² — dentro del rango medio ({media_m2:.2f} kWh/m²).",
+        )
+    return (
+        "#EF4444",
+        "Mayor Intensidad / Baja Eficiencia (Rojo)",
+        f"{val_fac:.2f} kWh/m² — por encima de la media ({media_m2:.2f} kWh/m²).",
+    )
 
 
 def _preparar_construcciones(
@@ -1138,7 +1323,7 @@ if opcion == "Inicio & KPIs":
                 <div class="kpi-card-title">🏗️ Cantidad de Construcciones</div>
                 <div class="kpi-card-desc">
                     Revisá cuántas construcciones registra cada dependencia (códigos 3001–3017),
-                    sus sedes y el estado edilicio.
+                    sus sedes, el consumo por sede y el estado edilicio.
                 </div>
             </div>
             """,
@@ -1430,7 +1615,7 @@ elif opcion == "Cantidad de Construcciones":
                         facultad_seleccionada = orden_const[idx]
 
             st.divider()
-            st.caption("Tocá una barra del diagrama para ver sus sedes y el estado de sus construcciones:")
+            st.caption("Tocá una barra del diagrama para ver su semáforo energético, sedes y estado edilicio:")
 
             if facultad_seleccionada:
                 total_fac = float(
@@ -1442,6 +1627,24 @@ elif opcion == "Cantidad de Construcciones":
                     f"### {facultad_seleccionada} — Total: {int(round(total_fac))}"
                 )
 
+                # 1. Semáforo de eficiencia energética
+                color_sem, etiqueta_sem, desc_sem = _calcular_semaforo_eficiencia(
+                    df_elec_raw, df_int_elec, facultad_seleccionada
+                )
+                st.markdown(
+                    f"""
+                    <div class="semaforo-box">
+                        <div class="semaforo-luz" style="background-color: {color_sem}; box-shadow: 0 0 8px {color_sem};"></div>
+                        <div>
+                            <div style="font-weight: 600; font-size: 0.95rem;">Semáforo de Eficiencia: {etiqueta_sem}</div>
+                            <div class="kpi-card-desc">{desc_sem}</div>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+                # 2. Sedes de la dependencia + gráfico de consumo por sede
                 lista_sedes = sedes_por_fac.get(facultad_seleccionada, [])
                 if lista_sedes:
                     sedes_texto = " · ".join(lista_sedes)
@@ -1454,22 +1657,73 @@ elif opcion == "Cantidad de Construcciones":
                         """,
                         unsafe_allow_html=True,
                     )
-                else:
-                    if df_sedes_raw is None or df_sedes_raw.empty:
-                        base_dir = os.path.dirname(os.path.abspath(__file__))
-                        archivos_repo = sorted(
-                            os.path.relpath(p, base_dir)
-                            for p in glob.glob(os.path.join(base_dir, "**", "*"), recursive=True)
-                            if os.path.isfile(p)
-                        )
-                        st.caption(
-                            f"⚠️ No se detectó el archivo de sedes. Archivos en la carpeta: {archivos_repo}"
-                        )
-                    else:
-                        st.caption(
-                            f"Sin sedes registradas para {facultad_seleccionada} (columnas en sedes: {list(df_sedes_raw.columns)})."
-                        )
 
+                col_e_sede, col_a_sede = st.columns([2, 1])
+                with col_e_sede:
+                    energia_sede = st.radio(
+                        "Consumo por sede según energía:",
+                        ["Electricidad (kWh)", "Gas (m³)"],
+                        horizontal=True,
+                        key=f"sede_energia_{facultad_seleccionada}",
+                    )
+                if energia_sede.startswith("Electricidad"):
+                    df_sedes_cons = _preparar_consumo_sedes_dependencia(
+                        df_elec_raw, df_int_elec, df_sedes_raw, "consumo_electricidad", "id_medidor_electricidad"
+                    )
+                    unidad_sede = "kWh"
+                else:
+                    df_sedes_cons = _preparar_consumo_sedes_dependencia(
+                        df_gas_raw, df_int_gas, df_sedes_raw, "consumo_gas", "id_medidor_gas"
+                    )
+                    unidad_sede = "m³"
+
+                if not df_sedes_cons.empty:
+                    df_fac_sede = df_sedes_cons[df_sedes_cons["facultad"] == facultad_seleccionada].copy()
+                    if "ano" in df_fac_sede.columns and not df_fac_sede["ano"].dropna().empty:
+                        anios_s = sorted(a for a in df_fac_sede["ano"].unique() if a in ANIOS_OBJETIVO) or sorted(df_fac_sede["ano"].unique())
+                        with col_a_sede:
+                            anio_s = st.selectbox(
+                                "Año:",
+                                options=anios_s,
+                                index=len(anios_s) - 1,
+                                key=f"sede_anio_{facultad_seleccionada}_{energia_sede}",
+                            )
+                        df_fac_sede = df_fac_sede[df_fac_sede["ano"] == anio_s]
+
+                    df_grp_sede = (
+                        df_fac_sede.groupby("sede", as_index=False)["consumo_ajustado"]
+                        .sum()
+                        .sort_values(by="consumo_ajustado", ascending=True)
+                    )
+                    if not df_grp_sede.empty:
+                        fig_sede = px.bar(
+                            df_grp_sede,
+                            x="consumo_ajustado",
+                            y="sede",
+                            orientation="h",
+                            category_orders={"sede": df_grp_sede["sede"].tolist()},
+                            title=f"Consumo por Sede — {facultad_seleccionada}",
+                            labels={
+                                "consumo_ajustado": f"Consumo Ajustado ({unidad_sede})",
+                                "sede": "Sede",
+                            },
+                            color_discrete_sequence=["#3B82C4"],
+                        )
+                        fig_sede.update_layout(showlegend=False)
+                        fig_sede = aplicar_estilo_grafico(
+                            fig_sede,
+                            es_barras_horizontales=True,
+                            altura=max(260, len(df_grp_sede) * 58 + 110),
+                        )
+                        st.plotly_chart(fig_sede, use_container_width=True)
+                    else:
+                        st.caption("Sin datos de consumo desagregado por sede para la selección actual.")
+                else:
+                    st.caption(
+                        "ℹ️ Para graficar el consumo por sede, verificá que exista columna de sede en las tablas intermedias o en el CSV de sedes."
+                    )
+
+                # 3. Cuadritos por estado edilicio
                 df_fac_est = df_estados[df_estados["facultad"] == facultad_seleccionada]
                 cols_est = st.columns(4)
                 for col_ui, nombre_estado in zip(cols_est, ESTADOS_ORDEN):
