@@ -134,14 +134,6 @@ st.markdown(
             color: #9BA3B0 !important;
             line-height: 1.4;
         }
-        .sedes-box {
-            background-color: #161B22;
-            border: 1px solid #262E3A;
-            border-left: 3px solid #3B82C4;
-            border-radius: 8px;
-            padding: 12px 16px;
-            margin-bottom: 14px;
-        }
         .semaforo-box {
             background-color: #161B22;
             border: 1px solid #262E3A;
@@ -574,7 +566,17 @@ def _preparar_consumo_sedes_dependencia(
             sedes_agg = (
                 df_s.dropna(subset=["_dep_s"])
                 .groupby("_dep_s", as_index=False)[sede_s_nom]
-                .agg(lambda s: " / ".join(sorted({str(x).strip() for x in s if str(x).strip() and str(x).strip().lower() not in ("nan", "none", "null")})))
+                .agg(
+                    lambda s: " / ".join(
+                        sorted(
+                            {
+                                str(x).strip()
+                                for x in s
+                                if str(x).strip() and str(x).strip().lower() not in ("nan", "none", "null")
+                            }
+                        )
+                    )
+                )
                 .rename(columns={sede_s_nom: "sede"})
             )
             df_i = df_i.merge(sedes_agg, left_on="_dep_id", right_on="_dep_s", how="left")
@@ -674,88 +676,6 @@ def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
             "ocupacion_total",
         ]
     ].sum()
-
-
-def _obtener_sedes_por_dependencia(
-    df_sedes: pd.DataFrame | None,
-    df_construcciones: pd.DataFrame | None,
-    df_int_elec: pd.DataFrame | None = None,
-    df_int_gas: pd.DataFrame | None = None,
-) -> dict[str, list[str]]:
-    """Devuelve {nombre_facultad: [lista_de_sedes]} combinando SEDES, Construcciones e Intermedias."""
-    sedes_map: dict[int, set[str]] = {}
-
-    def _registrar(dep_serie: pd.Series, sede_serie: pd.Series) -> None:
-        deps = _resolver_id_dependencia(dep_serie)
-        for d_val, s_val in zip(deps, sede_serie):
-            if pd.isna(d_val):
-                continue
-            d_int = int(d_val)
-            if not (3001 <= d_int <= 3017):
-                continue
-            s_txt = str(s_val).strip()
-            if s_txt and s_txt.lower() not in ("nan", "none", "null", "-", "sin dato"):
-                sedes_map.setdefault(d_int, set()).add(s_txt)
-
-    if df_sedes is not None and not df_sedes.empty:
-        dep_s = _resolver_columna(
-            df_sedes,
-            ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
-            subcadenas=["dependenc"],
-        )
-        sede_s = _resolver_columna(
-            df_sedes,
-            ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
-            subcadenas=["sede"],
-        ) or _resolver_columna(
-            df_sedes,
-            ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
-        )
-        if dep_s and sede_s:
-            _registrar(df_sedes[dep_s], df_sedes[sede_s])
-
-        sede_id_s = _resolver_columna(df_sedes, ["idsedes", "idsede", "id"], subcadenas=["sede"])
-        if not dep_s and sede_id_s and sede_s:
-            mapa_id_a_sede = dict(
-                zip(
-                    df_sedes[sede_id_s].astype(str).str.strip(),
-                    df_sedes[sede_s].astype(str).str.strip(),
-                )
-            )
-            for tabla in (df_construcciones, df_int_elec, df_int_gas):
-                if tabla is None or tabla.empty:
-                    continue
-                dep_t = _resolver_columna(
-                    tabla,
-                    ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
-                    subcadenas=["dependenc"],
-                )
-                sede_t = _resolver_columna(tabla, ["idsedes", "idsede", "sede", "sedes"], subcadenas=["sede"])
-                if dep_t and sede_t:
-                    sedes_resueltas = tabla[sede_t].astype(str).str.strip().map(mapa_id_a_sede).fillna(tabla[sede_t].astype(str).str.strip())
-                    _registrar(tabla[dep_t], sedes_resueltas)
-
-    if df_construcciones is not None and not df_construcciones.empty:
-        dep_c = _resolver_columna(
-            df_construcciones,
-            ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
-            subcadenas=["dependenc"],
-        )
-        sede_c = _resolver_columna(
-            df_construcciones,
-            ["sede", "sedes", "nombresede", "nombre_sede"],
-            subcadenas=["sede"],
-        )
-        if dep_c and sede_c:
-            _registrar(df_construcciones[dep_c], df_construcciones[sede_c])
-
-    resultado: dict[str, list[str]] = {}
-    for d_int, nombre_fac in NOMBRES_FACULTADES.items():
-        if d_int in sedes_map and sedes_map[d_int]:
-            resultado[nombre_fac] = sorted(sedes_map[d_int])
-        else:
-            resultado[nombre_fac] = []
-    return resultado
 
 
 def _calcular_semaforo_eficiencia(
@@ -1323,7 +1243,7 @@ if opcion == "Inicio & KPIs":
                 <div class="kpi-card-title">🏗️ Cantidad de Construcciones</div>
                 <div class="kpi-card-desc">
                     Revisá cuántas construcciones registra cada dependencia (códigos 3001–3017),
-                    sus sedes, el consumo por sede y el estado edilicio.
+                    su semáforo energético, el consumo por sede y el estado edilicio.
                 </div>
             </div>
             """,
@@ -1565,9 +1485,6 @@ elif opcion == "Cantidad de Construcciones":
     else:
         df_const, df_estados, sin_mapear = _preparar_construcciones(df_const_raw)
         df_const = df_const.sort_values(by="cantidad_construcciones", ascending=True)
-        sedes_por_fac = _obtener_sedes_por_dependencia(
-            df_sedes_raw, df_const_raw, df_int_elec, df_int_gas
-        )
 
         if sin_mapear:
             with st.expander("⚠️ Dependencias sin asignar a códigos 3001–3017", expanded=False):
@@ -1615,7 +1532,7 @@ elif opcion == "Cantidad de Construcciones":
                         facultad_seleccionada = orden_const[idx]
 
             st.divider()
-            st.caption("Tocá una barra del diagrama para ver su semáforo energético, sedes y estado edilicio:")
+            st.caption("Tocá una barra del diagrama para ver su semáforo energético, consumo por sede y estado edilicio:")
 
             if facultad_seleccionada:
                 total_fac = float(
@@ -1644,20 +1561,7 @@ elif opcion == "Cantidad de Construcciones":
                     unsafe_allow_html=True,
                 )
 
-                # 2. Sedes de la dependencia + gráfico de consumo por sede
-                lista_sedes = sedes_por_fac.get(facultad_seleccionada, [])
-                if lista_sedes:
-                    sedes_texto = " · ".join(lista_sedes)
-                    st.markdown(
-                        f"""
-                        <div class="sedes-box">
-                            <div class="estado-label">Sede(s) de la dependencia ({len(lista_sedes)})</div>
-                            <div>{sedes_texto}</div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-
+                # 2. Consumo por sede (gráfico de barras horizontales)
                 col_e_sede, col_a_sede = st.columns([2, 1])
                 with col_e_sede:
                     energia_sede = st.radio(
