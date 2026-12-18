@@ -89,6 +89,13 @@ st.markdown(
         [data-testid="stMetricValue"] {
             color: #F0F6FC !important;
         }
+        [data-testid="stExpander"],
+        [data-testid="stExpander"] details,
+        [data-testid="stExpander"] summary {
+            background-color: #161B22 !important;
+            color: #F0F6FC !important;
+            border-color: #262E3A !important;
+        }
         [data-testid="stDataFrame"],
         [data-testid="stDataFrame"] div,
         [data-testid="stDataFrame"] span,
@@ -1080,16 +1087,107 @@ if opcion == "Datos Globales":
             df_ocup_ok[df_ocup_ok["ano"] == anio_ocup_sel]["ocupacion_total"].sum()
         )
 
-    k1, k2, k3, k4, k5 = st.columns(5)
+    k1, k2, k3 = st.columns(3)
+
     with k1:
-        st.metric("Facultades Monitoreadas", len(NOMBRES_FACULTADES), "Códigos 3001–3017")
+        st.metric("Facultades Monitoreadas", "17", "Códigos 3001–3017")
+        with st.expander("Ver listado de facultades", expanded=False):
+            filas_fac = "".join(
+                f"<tr><td style='padding:4px 8px;border-bottom:1px solid #262E3A;'>{cod}</td>"
+                f"<td style='padding:4px 8px;border-bottom:1px solid #262E3A;'>{nombre}</td></tr>"
+                for cod, nombre in NOMBRES_FACULTADES.items()
+            )
+            st.markdown(
+                f"""
+                <table style="width:100%;border-collapse:collapse;font-size:0.82rem;color:#F0F6FC;">
+                    <thead>
+                        <tr style="background-color:#1F2632;">
+                            <th style="text-align:left;padding:6px 8px;">Código</th>
+                            <th style="text-align:left;padding:6px 8px;">Facultad</th>
+                        </tr>
+                    </thead>
+                    <tbody>{filas_fac}</tbody>
+                </table>
+                """,
+                unsafe_allow_html=True,
+            )
+
     with k2:
         st.metric("Superficie Cubierta Total", f"{sup_total:,.0f} m²", "Base institucional")
+        with st.expander("Ver superficie por facultad", expanded=False):
+            sup_ordenada = sorted(
+                SUPERFICIES_CUBIERTAS.items(), key=lambda x: x[1], reverse=True
+            )
+            filas_sup = "".join(
+                f"<tr><td style='padding:4px 8px;border-bottom:1px solid #262E3A;'>{NOMBRES_FACULTADES[cod]}</td>"
+                f"<td style='padding:4px 8px;border-bottom:1px solid #262E3A;text-align:right;'>{sup:,.0f} m²</td></tr>"
+                for cod, sup in sup_ordenada
+            )
+            st.markdown(
+                f"""
+                <table style="width:100%;border-collapse:collapse;font-size:0.82rem;color:#F0F6FC;">
+                    <thead>
+                        <tr style="background-color:#1F2632;">
+                            <th style="text-align:left;padding:6px 8px;">Facultad</th>
+                            <th style="text-align:right;padding:6px 8px;">Superficie</th>
+                        </tr>
+                    </thead>
+                    <tbody>{filas_sup}</tbody>
+                </table>
+                """,
+                unsafe_allow_html=True,
+            )
+
     with k3:
         if ocup_total_valor is not None:
-            st.metric(f"Ocupación ({anio_ocup_sel})", f"{ocup_total_valor:,.0f}", "Estudiantes + personal")
+            st.metric(
+                f"Ocupación ({anio_ocup_sel})",
+                f"{ocup_total_valor:,.0f}",
+                "Estudiantes + personal",
+            )
         else:
             st.metric("Ocupación", "Sin datos", "00.Ocupacion.csv")
+
+        with st.expander("Ver ocupación por dependencia", expanded=False):
+            if df_ocup_ok.empty:
+                st.info("Subí 00.Ocupacion.csv para ver la ocupación por dependencia.")
+            else:
+                anio_tabla_ocup = st.selectbox(
+                    "Año de ocupación:",
+                    options=anios_ocup,
+                    index=len(anios_ocup) - 1,
+                    key="global_ocup_anio",
+                )
+                df_ocup_tabla = df_ocup_ok[df_ocup_ok["ano"] == anio_tabla_ocup].copy()
+                df_ocup_tabla["Facultad"] = df_ocup_tabla["id_dependencias"].map(NOMBRES_FACULTADES)
+                df_ocup_tabla = df_ocup_tabla.sort_values(by="ocupacion_total", ascending=False)
+
+                filas_ocup = "".join(
+                    f"<tr><td style='padding:4px 8px;border-bottom:1px solid #262E3A;'>{row['Facultad']}</td>"
+                    f"<td style='padding:4px 8px;border-bottom:1px solid #262E3A;text-align:right;'>{int(round(row['estudiantes_total'])):,}</td>"
+                    f"<td style='padding:4px 8px;border-bottom:1px solid #262E3A;text-align:right;'>{int(round(row['trabajadores'])):,}</td>"
+                    f"<td style='padding:4px 8px;border-bottom:1px solid #262E3A;text-align:right;font-weight:600;'>{int(round(row['ocupacion_total'])):,}</td></tr>"
+                    for _, row in df_ocup_tabla.iterrows()
+                )
+                st.markdown(
+                    f"""
+                    <table style="width:100%;border-collapse:collapse;font-size:0.82rem;color:#F0F6FC;">
+                        <thead>
+                            <tr style="background-color:#1F2632;">
+                                <th style="text-align:left;padding:6px 8px;">Facultad</th>
+                                <th style="text-align:right;padding:6px 8px;">Estud.</th>
+                                <th style="text-align:right;padding:6px 8px;">Trab.</th>
+                                <th style="text-align:right;padding:6px 8px;">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody>{filas_ocup}</tbody>
+                    </table>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+    st.write("")
+    k4, k5 = st.columns(2)
     with k4:
         if elec_2025 is not None:
             st.metric(
@@ -1112,60 +1210,6 @@ if opcion == "Datos Globales":
             st.metric("Gas (2019)", f"{gas_2019:,.0f} m³")
         else:
             st.metric("Gas", "Sin datos")
-
-    col_det1, col_det2, col_det3 = st.columns(3)
-    with col_det1:
-        with st.expander("Listado de 17 facultades", expanded=False):
-            df_fac_list = pd.DataFrame(
-                [
-                    {"Código": cod, "Facultad": nombre}
-                    for cod, nombre in NOMBRES_FACULTADES.items()
-                ]
-            )
-            st.dataframe(df_fac_list, use_container_width=True, hide_index=True)
-    with col_det2:
-        with st.expander("Superficie cubierta por facultad", expanded=False):
-            df_sup_list = pd.DataFrame(
-                [
-                    {
-                        "Código": cod,
-                        "Facultad": NOMBRES_FACULTADES[cod],
-                        "Superficie Cubierta (m²)": float(sup),
-                    }
-                    for cod, sup in SUPERFICIES_CUBIERTAS.items()
-                ]
-            ).sort_values(by="Superficie Cubierta (m²)", ascending=False)
-            st.dataframe(df_sup_list, use_container_width=True, hide_index=True)
-    with col_det3:
-        with st.expander("Ocupación por dependencia", expanded=False):
-            if df_ocup_ok.empty:
-                st.info("Subí 00.Ocupacion.csv para ver la ocupación por dependencia.")
-            else:
-                anio_tabla_ocup = st.selectbox(
-                    "Año de ocupación:",
-                    options=anios_ocup,
-                    index=len(anios_ocup) - 1,
-                    key="global_ocup_anio",
-                )
-                df_ocup_tabla = df_ocup_ok[df_ocup_ok["ano"] == anio_tabla_ocup].copy()
-                df_ocup_tabla["Facultad"] = df_ocup_tabla["id_dependencias"].map(NOMBRES_FACULTADES)
-                df_ocup_tabla = df_ocup_tabla[
-                    [
-                        "id_dependencias",
-                        "Facultad",
-                        "estudiantes_total",
-                        "trabajadores",
-                        "ocupacion_total",
-                    ]
-                ].rename(
-                    columns={
-                        "id_dependencias": "Código",
-                        "estudiantes_total": "Estudiantes",
-                        "trabajadores": "Trabajadores",
-                        "ocupacion_total": "Ocupación Total",
-                    }
-                ).sort_values(by="Ocupación Total", ascending=False)
-                st.dataframe(df_ocup_tabla, use_container_width=True, hide_index=True)
 
     st.divider()
     st.subheader("Guías de Exploración")
