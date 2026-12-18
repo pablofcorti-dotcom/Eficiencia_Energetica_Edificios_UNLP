@@ -663,7 +663,7 @@ def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
 
 def _preparar_construcciones(
     df_construcciones: pd.DataFrame,
-) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     df_c = df_construcciones.copy()
     dep_col = _resolver_columna(
         df_c,
@@ -674,20 +674,9 @@ def _preparar_construcciones(
         return (
             pd.DataFrame(columns=["id_dependencias", "facultad", "cantidad_construcciones"]),
             pd.DataFrame(columns=["id_dependencias", "facultad", "estado_norm", "cantidad"]),
-            [],
         )
 
     df_c["_dep_resuelto"] = _resolver_id_dependencia(df_c[dep_col])
-    sin_mapear = sorted(
-        {
-            str(val).strip()
-            for val, dep_val in zip(df_c[dep_col], df_c["_dep_resuelto"])
-            if pd.isna(dep_val)
-            and str(val).strip()
-            and str(val).strip().lower() not in ("nan", "none", "null")
-        }
-    )
-
     df_c = df_c.dropna(subset=["_dep_resuelto"]).copy()
     df_c["id_dependencias"] = df_c["_dep_resuelto"].astype(int)
     df_c = df_c[df_c["id_dependencias"].between(3001, 3017)].copy()
@@ -727,7 +716,7 @@ def _preparar_construcciones(
     else:
         df_est = pd.DataFrame(columns=["id_dependencias", "facultad", "estado_norm", "cantidad"])
 
-    return res, df_est, sin_mapear
+    return res, df_est
 
 
 def aplicar_estilo_grafico(fig, es_barras_horizontales: bool = False, altura: int | None = None):
@@ -1030,9 +1019,6 @@ opcion = st.sidebar.radio(
 
 if opcion == "Datos Globales":
     st.subheader("Panorama General del Sistema")
-    st.caption(
-        "Monitoreo energético y de ocupación para 17 facultades de la UNLP (códigos 3001–3017) en los años 2019 y 2025."
-    )
 
     df_elec_ok = None
     df_gas_ok = None
@@ -1055,13 +1041,13 @@ if opcion == "Datos Globales":
         if df_ocup_raw is not None and not df_ocup_raw.empty
         else pd.DataFrame()
     )
-    df_const_ok, _, _ = (
+    df_const_ok, _ = (
         _preparar_construcciones(df_const_raw)
         if df_const_raw is not None and not df_const_raw.empty
-        else (pd.DataFrame(), pd.DataFrame(), [])
+        else (pd.DataFrame(), pd.DataFrame())
     )
 
-    sup_total = sum(SUPERFICIES_CUBIERTAS.values())
+    sup_total = float(sum(SUPERFICIES_CUBIERTAS.values()))
 
     elec_2019 = (
         float(df_elec_ok[df_elec_ok["ano"] == 2019]["consumo_ajustado"].sum())
@@ -1085,23 +1071,26 @@ if opcion == "Datos Globales":
         else None
     )
 
-    if "detalle_global" not in st.session_state:
-        st.session_state.detalle_global = None
+    ocup_total_valor = None
+    anios_ocup = sorted(df_ocup_ok["ano"].unique()) if not df_ocup_ok.empty else []
+    anio_ocup_sel = None
+    if anios_ocup:
+        anio_ocup_sel = anios_ocup[-1]
+        ocup_total_valor = float(
+            df_ocup_ok[df_ocup_ok["ano"] == anio_ocup_sel]["ocupacion_total"].sum()
+        )
 
-    k1, k2, k3, k4 = st.columns(4)
+    k1, k2, k3, k4, k5 = st.columns(5)
     with k1:
-        st.metric("Facultades Monitoreadas", "17", "Códigos 3001–3017")
-        if st.button("Ver listado de facultades", key="btn_facultades"):
-            st.session_state.detalle_global = (
-                None if st.session_state.detalle_global == "facultades" else "facultades"
-            )
+        st.metric("Facultades Monitoreadas", len(NOMBRES_FACULTADES), "Códigos 3001–3017")
     with k2:
         st.metric("Superficie Cubierta Total", f"{sup_total:,.0f} m²", "Base institucional")
-        if st.button("Ver superficie por facultad", key="btn_superficie"):
-            st.session_state.detalle_global = (
-                None if st.session_state.detalle_global == "superficie" else "superficie"
-            )
     with k3:
+        if ocup_total_valor is not None:
+            st.metric(f"Ocupación ({anio_ocup_sel})", f"{ocup_total_valor:,.0f}", "Estudiantes + personal")
+        else:
+            st.metric("Ocupación", "Sin datos", "00.Ocupacion.csv")
+    with k4:
         if elec_2025 is not None:
             st.metric(
                 "Electricidad (2025)",
@@ -1112,7 +1101,7 @@ if opcion == "Datos Globales":
             st.metric("Electricidad (2019)", f"{elec_2019:,.0f} kWh")
         else:
             st.metric("Electricidad", "Sin datos")
-    with k4:
+    with k5:
         if gas_2025 is not None:
             st.metric(
                 "Gas (2025)",
@@ -1124,26 +1113,59 @@ if opcion == "Datos Globales":
         else:
             st.metric("Gas", "Sin datos")
 
-    if st.session_state.detalle_global == "facultades":
-        df_fac_list = pd.DataFrame(
-            [
-                {"Código": cod, "Facultad": nombre}
-                for cod, nombre in NOMBRES_FACULTADES.items()
-            ]
-        )
-        st.dataframe(df_fac_list, use_container_width=True, hide_index=True)
-    elif st.session_state.detalle_global == "superficie":
-        df_sup_list = pd.DataFrame(
-            [
-                {
-                    "Código": cod,
-                    "Facultad": NOMBRES_FACULTADES[cod],
-                    "Superficie Cubierta (m²)": sup,
-                }
-                for cod, sup in SUPERFICIES_CUBIERTAS.items()
-            ]
-        ).sort_values(by="Superficie Cubierta (m²)", ascending=False)
-        st.dataframe(df_sup_list, use_container_width=True, hide_index=True)
+    col_det1, col_det2, col_det3 = st.columns(3)
+    with col_det1:
+        with st.expander("Listado de 17 facultades", expanded=False):
+            df_fac_list = pd.DataFrame(
+                [
+                    {"Código": cod, "Facultad": nombre}
+                    for cod, nombre in NOMBRES_FACULTADES.items()
+                ]
+            )
+            st.dataframe(df_fac_list, use_container_width=True, hide_index=True)
+    with col_det2:
+        with st.expander("Superficie cubierta por facultad", expanded=False):
+            df_sup_list = pd.DataFrame(
+                [
+                    {
+                        "Código": cod,
+                        "Facultad": NOMBRES_FACULTADES[cod],
+                        "Superficie Cubierta (m²)": float(sup),
+                    }
+                    for cod, sup in SUPERFICIES_CUBIERTAS.items()
+                ]
+            ).sort_values(by="Superficie Cubierta (m²)", ascending=False)
+            st.dataframe(df_sup_list, use_container_width=True, hide_index=True)
+    with col_det3:
+        with st.expander("Ocupación por dependencia", expanded=False):
+            if df_ocup_ok.empty:
+                st.info("Subí 00.Ocupacion.csv para ver la ocupación por dependencia.")
+            else:
+                anio_tabla_ocup = st.selectbox(
+                    "Año de ocupación:",
+                    options=anios_ocup,
+                    index=len(anios_ocup) - 1,
+                    key="global_ocup_anio",
+                )
+                df_ocup_tabla = df_ocup_ok[df_ocup_ok["ano"] == anio_tabla_ocup].copy()
+                df_ocup_tabla["Facultad"] = df_ocup_tabla["id_dependencias"].map(NOMBRES_FACULTADES)
+                df_ocup_tabla = df_ocup_tabla[
+                    [
+                        "id_dependencias",
+                        "Facultad",
+                        "estudiantes_total",
+                        "trabajadores",
+                        "ocupacion_total",
+                    ]
+                ].rename(
+                    columns={
+                        "id_dependencias": "Código",
+                        "estudiantes_total": "Estudiantes",
+                        "trabajadores": "Trabajadores",
+                        "ocupacion_total": "Ocupación Total",
+                    }
+                ).sort_values(by="Ocupación Total", ascending=False)
+                st.dataframe(df_ocup_tabla, use_container_width=True, hide_index=True)
 
     st.divider()
     st.subheader("Guías de Exploración")
@@ -1183,7 +1205,7 @@ if opcion == "Datos Globales":
             <div class="kpi-card">
                 <div class="kpi-card-title">Indicadores Eficiencia (m²)</div>
                 <div class="kpi-card-desc">
-                    Consultá el consumo eléctrico específico por m² cubierto y por estudiante
+                    Consultá el consumo eléctrico por m² cubierto (kWh/m2) y por estudiante
                     por facultad.
                 </div>
             </div>
@@ -1244,7 +1266,7 @@ elif opcion == "Consumo de Gas":
     )
 
 elif opcion == "Indicadores Eficiencia (m²)":
-    st.subheader("Consumo Eléctrico Específico por m² Cubierto")
+    st.subheader("Consumo Eléctrico por m² Cubierto (kWh/m2)")
     try:
         df_elec = preparar_datos(
             df_elec_raw,
@@ -1312,7 +1334,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
                 "facultad": orden_m2,
                 "ano_str": [str(a) for a in sorted(anios_ef_sel)],
             },
-            title=f"Consumo Eléctrico Específico por m² Cubierto — {anios_ef_txt}",
+            title=f"Consumo Eléctrico por m² Cubierto (kWh/m2) — {anios_ef_txt}",
             labels={
                 "kwh_m2": "kWh / m² cubierto",
                 "facultad": "Facultad",
@@ -1328,7 +1350,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
             y="facultad",
             orientation="h",
             category_orders={"facultad": orden_m2},
-            title=f"Consumo Eléctrico Específico por m² Cubierto — {anios_ef_txt}",
+            title=f"Consumo Eléctrico por m² Cubierto (kWh/m2) — {anios_ef_txt}",
             labels={"kwh_m2": "kWh / m² cubierto", "facultad": "Facultad"},
             color_discrete_sequence=[AZUL_MARINO],
         )
@@ -1437,12 +1459,8 @@ elif opcion == "Cantidad de Construcciones":
         )
         st.caption(f"Archivos detectados en el directorio de la app: {archivos_detectados}")
     else:
-        df_const, df_estados, sin_mapear = _preparar_construcciones(df_const_raw)
+        df_const, df_estados = _preparar_construcciones(df_const_raw)
         df_const = df_const.sort_values(by="cantidad_construcciones", ascending=True)
-
-        if sin_mapear:
-            with st.expander("Dependencias sin asignar a códigos 3001–3017", expanded=False):
-                st.write(sin_mapear)
 
         if df_const.empty:
             st.warning(
