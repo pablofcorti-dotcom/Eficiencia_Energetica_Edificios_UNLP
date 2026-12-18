@@ -134,22 +134,6 @@ st.markdown(
             color: #9BA3B0 !important;
             line-height: 1.4;
         }
-        .semaforo-box {
-            background-color: #161B22;
-            border: 1px solid #262E3A;
-            border-radius: 8px;
-            padding: 12px 16px;
-            margin-bottom: 14px;
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-        .semaforo-luz {
-            width: 18px;
-            height: 18px;
-            border-radius: 50%;
-            flex-shrink: 0;
-        }
         .estado-box {
             background-color: #161B22;
             border: 1px solid #262E3A;
@@ -328,7 +312,7 @@ def _buscar_ruta_archivo(base_dir: str, nombre_objetivo: str, clave: str = "") -
 
 
 @st.cache_data(show_spinner="Cargando CSV del repositorio...")
-def cargar_csvs_locales(_cache_bust: int = 0) -> dict[str, pd.DataFrame]:
+def cargar_csvs_locales() -> dict[str, pd.DataFrame]:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     mapeo: dict[str, pd.DataFrame] = {}
 
@@ -490,7 +474,6 @@ def _preparar_consumo_sedes_dependencia(
     col_consumo: str,
     col_medidor: str,
 ) -> pd.DataFrame:
-    """Cruza consumo + intermedia + sedes para obtener consumo por sede dentro de cada dependencia."""
     df_c = df_consumo.copy()
     df_i = df_intermedia.copy()
 
@@ -676,61 +659,6 @@ def _preparar_ocupacion(df_ocupacion: pd.DataFrame) -> pd.DataFrame:
             "ocupacion_total",
         ]
     ].sum()
-
-
-def _calcular_semaforo_eficiencia(
-    df_elec_raw: pd.DataFrame,
-    df_int_elec: pd.DataFrame,
-    facultad_nombre: str,
-) -> tuple[str, str, str]:
-    """Devuelve (color_hex, etiqueta_estado, detalle_texto) según kWh/m² frente a la media."""
-    try:
-        df_elec = preparar_datos(df_elec_raw, df_int_elec, "consumo_electricidad", "id_medidor_electricidad")
-    except Exception:
-        return ("#6B7280", "Sin indicador", "No se pudo calcular el indicador eléctrico por m².")
-
-    if df_elec.empty:
-        return ("#6B7280", "Sin indicador", "Sin datos eléctricos disponibles.")
-
-    anios_disp = [a for a in df_elec["ano"].unique() if a in ANIOS_OBJETIVO]
-    if anios_disp:
-        df_elec = df_elec[df_elec["ano"].isin(anios_disp)]
-
-    df_kwh = df_elec.groupby("id_dependencias", as_index=False)["consumo_ajustado"].sum()
-    df_kwh["facultad"] = df_kwh["id_dependencias"].map(NOMBRES_FACULTADES)
-    df_kwh["superficie_m2"] = df_kwh["id_dependencias"].map(SUPERFICIES_CUBIERTAS)
-    df_kwh = df_kwh.dropna(subset=["facultad", "superficie_m2"])
-    df_kwh = df_kwh[df_kwh["superficie_m2"] > 0].copy()
-    df_kwh["kwh_m2"] = df_kwh["consumo_ajustado"] / df_kwh["superficie_m2"]
-
-    if df_kwh.empty:
-        return ("#6B7280", "Sin indicador", "Sin superficie cubierta válida para calcular kWh/m².")
-
-    media_m2 = float(df_kwh["kwh_m2"].mean())
-    fila_fac = df_kwh[df_kwh["facultad"] == facultad_nombre]
-    if fila_fac.empty or media_m2 <= 0:
-        return ("#6B7280", "Sin indicador", f"Media general: {media_m2:.2f} kWh/m².")
-
-    val_fac = float(fila_fac["kwh_m2"].iloc[0])
-    ratio = val_fac / media_m2
-
-    if ratio <= 0.85:
-        return (
-            "#22C55E",
-            "Eficiencia Alta (Verde)",
-            f"{val_fac:.2f} kWh/m² — por debajo de la media ({media_m2:.2f} kWh/m²).",
-        )
-    if ratio <= 1.15:
-        return (
-            "#EAB308",
-            "Eficiencia Media (Amarillo)",
-            f"{val_fac:.2f} kWh/m² — dentro del rango medio ({media_m2:.2f} kWh/m²).",
-        )
-    return (
-        "#EF4444",
-        "Mayor Intensidad / Baja Eficiencia (Rojo)",
-        f"{val_fac:.2f} kWh/m² — por encima de la media ({media_m2:.2f} kWh/m²).",
-    )
 
 
 def _preparar_construcciones(
@@ -932,9 +860,9 @@ def render_vista_consumo(
                     "facultad": orden_facultades,
                     "ano_str": [str(a) for a in sorted(anios_barras_sel)],
                 },
-                title=f"Consumo Ajustado por Facultad ({anios_txt})",
+                title=f"Consumo por Facultad ({anios_txt})",
                 labels={
-                    "consumo_ajustado": f"Consumo Ajustado ({unidad})",
+                    "consumo_ajustado": f"Consumo ({unidad})",
                     "facultad": "Facultad",
                     "ano_str": "Año",
                 },
@@ -948,9 +876,9 @@ def render_vista_consumo(
                 y="facultad",
                 orientation="h",
                 category_orders={"facultad": orden_facultades},
-                title=f"Consumo Ajustado por Facultad ({anios_txt})",
+                title=f"Consumo por Facultad ({anios_txt})",
                 labels={
-                    "consumo_ajustado": f"Consumo Ajustado ({unidad})",
+                    "consumo_ajustado": f"Consumo ({unidad})",
                     "facultad": "Facultad",
                 },
                 color_discrete_sequence=[AZUL_MARINO],
@@ -1020,7 +948,7 @@ def render_vista_consumo(
                 markers=True,
                 title=f"Evolución Mensual del Consumo ({anios_lineas_txt})",
                 labels={
-                    "consumo_ajustado": f"Consumo Ajustado ({unidad})",
+                    "consumo_ajustado": f"Consumo ({unidad})",
                     "mes": "Mes",
                     "serie": "Facultad / Año",
                 },
@@ -1034,7 +962,7 @@ def render_vista_consumo(
             )
     else:
         st.caption(
-            "ℹ️ No hay datos mensuales disponibles para los años habilitados en este gráfico."
+            "No hay datos mensuales disponibles para los años habilitados en este gráfico."
         )
 
 
@@ -1042,18 +970,10 @@ def render_vista_consumo(
 # INTERFAZ PRINCIPAL
 # ============================================================
 
-st.title("⚡ Gestión y Análisis de Consumo Energético — UNLP")
+st.title("Gestión y Análisis de Consumo Energético — UNLP")
 st.markdown("Dashboard conectado a los archivos CSV del repositorio en GitHub.")
 
-if "cache_version" not in st.session_state:
-    st.session_state.cache_version = 0
-
-if st.sidebar.button("🔄 Recargar CSV (limpiar caché)"):
-    st.cache_data.clear()
-    st.session_state.cache_version += 1
-    st.rerun()
-
-mapeo = cargar_csvs_locales(st.session_state.cache_version)
+mapeo = cargar_csvs_locales()
 
 requeridos_base = [
     "consumo_electricidad",
@@ -1074,18 +994,18 @@ if faltantes_base:
     st.write("Archivos detectados en la carpeta de la app:", archivos_repo)
     st.stop()
 
-with st.expander("🔍 Diagnóstico: tablas cargadas desde el repositorio", expanded=False):
+with st.expander("Diagnóstico: tablas cargadas desde el repositorio", expanded=False):
     for clave, df in mapeo.items():
-        st.success(
-            f"✅ *{ARCHIVOS_CSV[clave]}* (`{clave}`) — {df.shape[0]} filas × {df.shape[1]} columnas | "
+        st.write(
+            f"- {ARCHIVOS_CSV[clave]} ({clave}) — {df.shape[0]} filas x {df.shape[1]} columnas | "
             f"columnas: {list(df.columns)}"
         )
     if "ocupacion" not in mapeo:
-        st.warning(f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['ocupacion']}* en el repositorio.")
+        st.warning(f"Aún no se detectó {ARCHIVOS_CSV['ocupacion']} en el repositorio.")
     if "construcciones" not in mapeo:
-        st.warning(f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['construcciones']}* en el repositorio.")
+        st.warning(f"Aún no se detectó {ARCHIVOS_CSV['construcciones']} en el repositorio.")
     if "sedes" not in mapeo:
-        st.warning(f"⚠️ Aún no se detectó *{ARCHIVOS_CSV['sedes']}* en el repositorio.")
+        st.warning(f"Aún no se detectó {ARCHIVOS_CSV['sedes']} en el repositorio.")
 
 df_elec_raw = mapeo["consumo_electricidad"]
 df_int_elec = mapeo["intermedia_electricidad"]
@@ -1100,7 +1020,7 @@ st.sidebar.title("Navegación")
 opcion = st.sidebar.radio(
     "Selecciona una vista:",
     [
-        "Inicio & KPIs",
+        "Datos Globales",
         "Consumo Eléctrico",
         "Consumo de Gas",
         "Indicadores Eficiencia (m²)",
@@ -1108,8 +1028,8 @@ opcion = st.sidebar.radio(
     ],
 )
 
-if opcion == "Inicio & KPIs":
-    st.subheader("📍 Panorama General del Sistema")
+if opcion == "Datos Globales":
+    st.subheader("Panorama General del Sistema")
     st.caption(
         "Monitoreo energético y de ocupación para 17 facultades de la UNLP (códigos 3001–3017) en los años 2019 y 2025."
     )
@@ -1165,43 +1085,77 @@ if opcion == "Inicio & KPIs":
         else None
     )
 
+    if "detalle_global" not in st.session_state:
+        st.session_state.detalle_global = None
+
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Facultades Monitoreadas", "17", "Códigos 3001–3017")
-    k2.metric("Superficie Cubierta Total", f"{sup_total:,.0f} m²", "Base institucional")
+    with k1:
+        st.metric("Facultades Monitoreadas", "17", "Códigos 3001–3017")
+        if st.button("Ver listado de facultades", key="btn_facultades"):
+            st.session_state.detalle_global = (
+                None if st.session_state.detalle_global == "facultades" else "facultades"
+            )
+    with k2:
+        st.metric("Superficie Cubierta Total", f"{sup_total:,.0f} m²", "Base institucional")
+        if st.button("Ver superficie por facultad", key="btn_superficie"):
+            st.session_state.detalle_global = (
+                None if st.session_state.detalle_global == "superficie" else "superficie"
+            )
+    with k3:
+        if elec_2025 is not None:
+            st.metric(
+                "Electricidad (2025)",
+                f"{elec_2025:,.0f} kWh",
+                _formatear_variacion(elec_2019, elec_2025),
+            )
+        elif elec_2019 is not None:
+            st.metric("Electricidad (2019)", f"{elec_2019:,.0f} kWh")
+        else:
+            st.metric("Electricidad", "Sin datos")
+    with k4:
+        if gas_2025 is not None:
+            st.metric(
+                "Gas (2025)",
+                f"{gas_2025:,.0f} m³",
+                _formatear_variacion(gas_2019, gas_2025),
+            )
+        elif gas_2019 is not None:
+            st.metric("Gas (2019)", f"{gas_2019:,.0f} m³")
+        else:
+            st.metric("Gas", "Sin datos")
 
-    if elec_2025 is not None:
-        k3.metric(
-            "Electricidad Ajustada (2025)",
-            f"{elec_2025:,.0f} kWh",
-            _formatear_variacion(elec_2019, elec_2025),
+    if st.session_state.detalle_global == "facultades":
+        df_fac_list = pd.DataFrame(
+            [
+                {"Código": cod, "Facultad": nombre}
+                for cod, nombre in NOMBRES_FACULTADES.items()
+            ]
         )
-    elif elec_2019 is not None:
-        k3.metric("Electricidad Ajustada (2019)", f"{elec_2019:,.0f} kWh")
-    else:
-        k3.metric("Electricidad Ajustada", "Sin datos")
-
-    if gas_2025 is not None:
-        k4.metric(
-            "Gas Ajustado (2025)",
-            f"{gas_2025:,.0f} m³",
-            _formatear_variacion(gas_2019, gas_2025),
-        )
-    elif gas_2019 is not None:
-        k4.metric("Gas Ajustado (2019)", f"{gas_2019:,.0f} m³")
-    else:
-        k4.metric("Gas Ajustado", "Sin datos")
+        st.dataframe(df_fac_list, use_container_width=True, hide_index=True)
+    elif st.session_state.detalle_global == "superficie":
+        df_sup_list = pd.DataFrame(
+            [
+                {
+                    "Código": cod,
+                    "Facultad": NOMBRES_FACULTADES[cod],
+                    "Superficie Cubierta (m²)": sup,
+                }
+                for cod, sup in SUPERFICIES_CUBIERTAS.items()
+            ]
+        ).sort_values(by="Superficie Cubierta (m²)", ascending=False)
+        st.dataframe(df_sup_list, use_container_width=True, hide_index=True)
 
     st.divider()
-    st.subheader("🧭 Guías de Exploración")
+    st.subheader("Guías de Exploración")
 
     c_a, c_b = st.columns(2)
     with c_a:
         st.markdown(
             """
             <div class="kpi-card">
-                <div class="kpi-card-title">⚡ Consumo Eléctrico</div>
+                <div class="kpi-card-title">Consumo Eléctrico</div>
                 <div class="kpi-card-desc">
-                    Compará el consumo ajustado (kWh) por facultad y analizá la evolución mensual
+                    Compará el consumo (kWh) por facultad y analizá la evolución mensual
                     seleccionando una o varias facultades y años.
                 </div>
             </div>
@@ -1212,9 +1166,9 @@ if opcion == "Inicio & KPIs":
         st.markdown(
             """
             <div class="kpi-card">
-                <div class="kpi-card-title">🔥 Consumo de Gas</div>
+                <div class="kpi-card-title">Consumo de Gas</div>
                 <div class="kpi-card-desc">
-                    Evaluá el consumo ajustado (m³) entre 2019 y 2025 y explorá la serie mensual
+                    Evaluá el consumo (m³) entre 2019 y 2025 y explorá la serie mensual
                     disponible por dependencia.
                 </div>
             </div>
@@ -1227,9 +1181,9 @@ if opcion == "Inicio & KPIs":
         st.markdown(
             """
             <div class="kpi-card">
-                <div class="kpi-card-title">📊 Indicadores Eficiencia (m²)</div>
+                <div class="kpi-card-title">Indicadores Eficiencia (m²)</div>
                 <div class="kpi-card-desc">
-                    Consultá los indicadores específicos en kWh/m² cubierto y kWh/Estudiante
+                    Consultá el consumo eléctrico específico por m² cubierto y por estudiante
                     por facultad.
                 </div>
             </div>
@@ -1240,10 +1194,10 @@ if opcion == "Inicio & KPIs":
         st.markdown(
             """
             <div class="kpi-card">
-                <div class="kpi-card-title">🏗️ Cantidad de Construcciones</div>
+                <div class="kpi-card-title">Cantidad de Construcciones</div>
                 <div class="kpi-card-desc">
                     Revisá cuántas construcciones registra cada dependencia (códigos 3001–3017),
-                    su semáforo energético, el consumo por sede y el estado edilicio.
+                    el consumo por sede y el estado edilicio.
                 </div>
             </div>
             """,
@@ -1253,16 +1207,16 @@ if opcion == "Inicio & KPIs":
     estado_ocup = (
         f"Cargado ({', '.join(str(a) for a in sorted(df_ocup_ok['ano'].unique()))})"
         if not df_ocup_ok.empty
-        else "Pendiente de subir (00.Ocupacion.csv)"
+        else "Pendiente (00.Ocupacion.csv)"
     )
     estado_const = (
         f"Cargado ({int(df_const_ok['cantidad_construcciones'].sum())} construcciones)"
         if not df_const_ok.empty
-        else "Pendiente de subir (03.Construcciones.csv)"
+        else "Pendiente (03.Construcciones.csv)"
     )
-    estado_sedes = "Cargado" if df_sedes_raw is not None and not df_sedes_raw.empty else "Pendiente de subir (SEDES.csv)"
+    estado_sedes = "Cargado" if df_sedes_raw is not None and not df_sedes_raw.empty else "Pendiente (SEDES.csv)"
     st.caption(
-        f"Estado de fuentes: Electricidad y Gas cargados · Ocupación: {estado_ocup} · Construcciones: {estado_const} · Sedes: {estado_sedes}."
+        f"Fuentes: Electricidad y Gas cargados · Ocupación: {estado_ocup} · Construcciones: {estado_const} · Sedes: {estado_sedes}."
     )
 
 elif opcion == "Consumo Eléctrico":
@@ -1271,7 +1225,7 @@ elif opcion == "Consumo Eléctrico":
         df_int=df_int_elec,
         col_consumo="consumo_electricidad",
         col_medidor="id_medidor_electricidad",
-        titulo_seccion="⚡ Consumo Eléctrico Ajustado",
+        titulo_seccion="Consumo Eléctrico",
         unidad="kWh",
         etiqueta_sin_datos="No se encontraron registros eléctricos para las facultades 3001–3017.",
         excluir_2019_en_lineas=False,
@@ -1283,14 +1237,14 @@ elif opcion == "Consumo de Gas":
         df_int=df_int_gas,
         col_consumo="consumo_gas",
         col_medidor="id_medidor_gas",
-        titulo_seccion="🔥 Consumo de Gas Ajustado",
+        titulo_seccion="Consumo de Gas",
         unidad="m³",
         etiqueta_sin_datos="No se encontraron registros de gas para las facultades 3001–3017.",
         excluir_2019_en_lineas=True,
     )
 
 elif opcion == "Indicadores Eficiencia (m²)":
-    st.subheader("📊 Consumo Eléctrico Específico por m² Cubierto")
+    st.subheader("Consumo Eléctrico Específico por m² Cubierto")
     try:
         df_elec = preparar_datos(
             df_elec_raw,
@@ -1358,7 +1312,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
                 "facultad": orden_m2,
                 "ano_str": [str(a) for a in sorted(anios_ef_sel)],
             },
-            title=f"Consumo Específico Eléctrico (kWh / m²) — {anios_ef_txt}",
+            title=f"Consumo Eléctrico Específico por m² Cubierto — {anios_ef_txt}",
             labels={
                 "kwh_m2": "kWh / m² cubierto",
                 "facultad": "Facultad",
@@ -1374,7 +1328,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
             y="facultad",
             orientation="h",
             category_orders={"facultad": orden_m2},
-            title=f"Consumo Específico Eléctrico (kWh / m²) — {anios_ef_txt}",
+            title=f"Consumo Eléctrico Específico por m² Cubierto — {anios_ef_txt}",
             labels={"kwh_m2": "kWh / m² cubierto", "facultad": "Facultad"},
             color_discrete_sequence=[AZUL_MARINO],
         )
@@ -1391,11 +1345,11 @@ elif opcion == "Indicadores Eficiencia (m²)":
     st.plotly_chart(fig_eff, use_container_width=True)
 
     st.divider()
-    st.subheader("🎓 Consumo Eléctrico Per Cápita (kWh / Estudiante)")
+    st.subheader("Consumo Eléctrico Per Cápita (kWh / Estudiante)")
 
     if df_ocup_raw is None or df_ocup_raw.empty:
         st.info(
-            f"Subí el archivo **{ARCHIVOS_CSV['ocupacion']}** al repositorio para calcular "
+            f"Subí el archivo {ARCHIVOS_CSV['ocupacion']} al repositorio para calcular "
             "el consumo eléctrico por estudiante (kWh / Estudiante)."
         )
     else:
@@ -1405,7 +1359,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
 
         if df_per_cap.empty:
             st.warning(
-                f"No se encontraron coincidencias válidas de estudiantes en **{ARCHIVOS_CSV['ocupacion']}** "
+                f"No se encontraron coincidencias válidas de estudiantes en {ARCHIVOS_CSV['ocupacion']} "
                 f"para los años {anios_ef_txt} y facultades 3001–3017."
             )
         else:
@@ -1468,7 +1422,7 @@ elif opcion == "Indicadores Eficiencia (m²)":
             st.plotly_chart(fig_cap, use_container_width=True)
 
 elif opcion == "Cantidad de Construcciones":
-    st.subheader("🏗️ Cantidad de Construcciones por Dependencia")
+    st.subheader("Cantidad de Construcciones por Dependencia")
 
     if df_const_raw is None or df_const_raw.empty:
         base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -1478,8 +1432,8 @@ elif opcion == "Cantidad de Construcciones":
             if os.path.isfile(p)
         )
         st.info(
-            f"No se encontró **{ARCHIVOS_CSV['construcciones']}** en el repositorio. "
-            "Verificá que el nombre sea exactamente `03.Construcciones.csv` y tocá **🔄 Recargar CSV (limpiar caché)**."
+            f"No se encontró {ARCHIVOS_CSV['construcciones']} en el repositorio. "
+            "Verificá que el nombre sea exactamente 03.Construcciones.csv."
         )
         st.caption(f"Archivos detectados en el directorio de la app: {archivos_detectados}")
     else:
@@ -1487,12 +1441,12 @@ elif opcion == "Cantidad de Construcciones":
         df_const = df_const.sort_values(by="cantidad_construcciones", ascending=True)
 
         if sin_mapear:
-            with st.expander("⚠️ Dependencias sin asignar a códigos 3001–3017", expanded=False):
+            with st.expander("Dependencias sin asignar a códigos 3001–3017", expanded=False):
                 st.write(sin_mapear)
 
         if df_const.empty:
             st.warning(
-                f"Se leyó **{ARCHIVOS_CSV['construcciones']}**, pero no hubo coincidencias válidas para las facultades 3001–3017."
+                f"Se leyó {ARCHIVOS_CSV['construcciones']}, pero no hubo coincidencias válidas para las facultades 3001–3017."
             )
             st.caption(f"Columnas detectadas: {list(df_const_raw.columns)}")
         else:
@@ -1532,7 +1486,7 @@ elif opcion == "Cantidad de Construcciones":
                         facultad_seleccionada = orden_const[idx]
 
             st.divider()
-            st.caption("Tocá una barra del diagrama para ver su semáforo energético, consumo por sede y estado edilicio:")
+            st.caption("Tocá una barra del diagrama para ver el consumo por sede y el estado edilicio:")
 
             if facultad_seleccionada:
                 total_fac = float(
@@ -1544,24 +1498,6 @@ elif opcion == "Cantidad de Construcciones":
                     f"### {facultad_seleccionada} — Total: {int(round(total_fac))}"
                 )
 
-                # 1. Semáforo de eficiencia energética
-                color_sem, etiqueta_sem, desc_sem = _calcular_semaforo_eficiencia(
-                    df_elec_raw, df_int_elec, facultad_seleccionada
-                )
-                st.markdown(
-                    f"""
-                    <div class="semaforo-box">
-                        <div class="semaforo-luz" style="background-color: {color_sem}; box-shadow: 0 0 8px {color_sem};"></div>
-                        <div>
-                            <div style="font-weight: 600; font-size: 0.95rem;">Semáforo de Eficiencia: {etiqueta_sem}</div>
-                            <div class="kpi-card-desc">{desc_sem}</div>
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-
-                # 2. Consumo por sede (gráfico de barras horizontales)
                 col_e_sede, col_a_sede = st.columns([2, 1])
                 with col_e_sede:
                     energia_sede = st.radio(
@@ -1608,7 +1544,7 @@ elif opcion == "Cantidad de Construcciones":
                             category_orders={"sede": df_grp_sede["sede"].tolist()},
                             title=f"Consumo por Sede — {facultad_seleccionada}",
                             labels={
-                                "consumo_ajustado": f"Consumo Ajustado ({unidad_sede})",
+                                "consumo_ajustado": f"Consumo ({unidad_sede})",
                                 "sede": "Sede",
                             },
                             color_discrete_sequence=["#3B82C4"],
@@ -1624,10 +1560,9 @@ elif opcion == "Cantidad de Construcciones":
                         st.caption("Sin datos de consumo desagregado por sede para la selección actual.")
                 else:
                     st.caption(
-                        "ℹ️ Para graficar el consumo por sede, verificá que exista columna de sede en las tablas intermedias o en el CSV de sedes."
+                        "Para graficar el consumo por sede, verificá que exista columna de sede en las tablas intermedias o en el CSV de sedes."
                     )
 
-                # 3. Cuadritos por estado edilicio
                 df_fac_est = df_estados[df_estados["facultad"] == facultad_seleccionada]
                 cols_est = st.columns(4)
                 for col_ui, nombre_estado in zip(cols_est, ESTADOS_ORDEN):
