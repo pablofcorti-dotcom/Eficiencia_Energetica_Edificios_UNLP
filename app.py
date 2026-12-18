@@ -25,6 +25,7 @@ ARCHIVOS_CSV = {
     "consumo_gas": "02.Consumo Gas.csv",
     "intermedia_gas": "02.Tabla Intermedia Gas.csv",
     "construcciones": "03.Construcciones.csv",
+    "historial_construcciones": "03.Historial Construcciones.csv",
     "sedes": "SEDES.csv",
 }
 
@@ -315,6 +316,12 @@ def _buscar_ruta_archivo(base_dir: str, nombre_objetivo: str, clave: str = "") -
             if "sede" in base_norm:
                 return ruta
 
+    if clave == "historial_construcciones":
+        for ruta in sorted(set(candidatos)):
+            base_norm = _normalizar_nombre_archivo(os.path.basename(ruta))
+            if "historial" in base_norm and "construc" in base_norm:
+                return ruta
+
     return None
 
 
@@ -375,55 +382,133 @@ def _resolver_id_dependencia(serie: pd.Series) -> pd.Series:
     return num.fillna(mapeado)
 
 
-def _obtener_catalogo_sedes(
-    df_sedes: pd.DataFrame | None,
+def _limpiar_clave_id(serie: pd.Series) -> pd.Series:
+    s = serie.astype(str).str.strip()
+    num = pd.to_numeric(s.str.replace(",", ".", regex=False), errors="coerce")
+    return num.dropna().astype(int).astype(str).reindex(serie.index).fillna(s)
+
+
+def _construir_vinculo_sedes_facultades(
+    df_historial: pd.DataFrame | None,
     df_construcciones: pd.DataFrame | None = None,
     df_int_elec: pd.DataFrame | None = None,
     df_int_gas: pd.DataFrame | None = None,
-) -> pd.DataFrame:
-    """Devuelve un DataFrame con sedes únicas (y facultad si está disponible)."""
-    registros: list[tuple[str, str]] = []
+) -> dict[str, set[int]]:
+    """Devuelve {id_sede_str: {id_dependencias_en_3001_3017}}."""
+    vinculos: dict[str, set[int]] = {}
 
-    def _agregar_desde_df(df: pd.DataFrame | None) -> None:
+    def _acumular(df: pd.DataFrame | None) -> None:
         if df is None or df.empty:
             return
-        col_sede = _resolver_columna(
-            df,
-            ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
-            subcadenas=["sede"],
-        ) or _resolver_columna(
-            df,
-            ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
+        col_sede_id = _resolver_columna(
+            df, ["idsedes", "idsede", "id_sedes", "id_sede", "sedeid"], subcadenas=["sede"]
         )
-        if not col_sede:
-            return
         col_dep = _resolver_columna(
             df,
             ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
             subcadenas=["dependenc"],
         )
-        deps = _resolver_id_dependencia(df[col_dep]) if col_dep else pd.Series([float("nan")] * len(df), index=df.index)
-        for s_val, d_val in zip(df[col_sede], deps):
-            s_txt = str(s_val).strip()
-            if not s_txt or s_txt.lower() in ("nan", "none", "null", "-", "sin dato"):
-                continue
-            fac_txt = "—"
-            if pd.notna(d_val):
-                d_int = int(d_val)
-                if d_int in NOMBRES_FACULTADES:
-                    fac_txt = NOMBRES_FACULTADES[d_int]
-            registros.append((s_txt, fac_txt))
+        if not col_sede_id or not col_dep:
+            return
 
-    _agregar_desde_df(df_sedes)
-    if not registros:
+        sedes_keys = _limpiar_clave_id(df[col_sede_id])
+        deps_vals = _resolver_id_dependencia(df[col_dep])
+        for s_key, d_val in zip(sedes_keys, deps_vals):
+            if pd.isna(d_val):
+                continue
+            d_int = int(d_val)
+            if not (3001 <= d_int <= 3017):
+                continue
+            s_txt = str(s_key).strip()
+            if not s_txt or s_txt.lower() in ("nan", "none", "null"):
+                continue
+            vinculos.setdefault(s_txt, set()).add(d_int)
+
+    _acumular(df_historial)
+    if not vinculos:
         for aux in (df_construcciones, df_int_elec, df_int_gas):
-            _agregar_desde_df(aux)
+            _acumular(aux)
+
+    return vinculos
+
+
+def _obtener_catalogo_sedes(
+    df_sedes: pd.DataFrame | None,
+    df_historial: pd.DataFrame | None = None,
+    df_construcciones: pd.DataFrame | None = None,
+    df_int_elec: pd.DataFrame | None = None,
+    df_int_gas: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Devuelve solo las sedes vinculadas a facultades (3001–3017) con su dependencia."""
+    if df_sedes is None or df_sedes.empty:
+        return pd.DataFrame(columns=["Sede", "Facultad"])
+
+    col_sede_id = _resolver_columna(
+        df_sedes, ["idsedes", "idsede", "id_sedes", "id_sede", "id"], subcadenas=["sede"]
+    ) or _resolver_columna(df_sedes, ["id"])
+    col_sede_nom = _resolver_columna(
+        df_sedes,
+        ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
+        subcadenas=["sede"],
+    ) or _resolver_columna(
+        df_sedes,
+        ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
+    )
+    if not col_sede_nom:
+        return pd.DataFrame(columns=["Sede", "Facultad"])
+
+    vinculos = _construir_vinculo_sedes_facultades(
+        df_historial, df_construcciones, df_int_elec, df_int_gas
+    )
+
+    col_dep_directa = _resolver_columna(
+        df_sedes,
+        ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
+        subcadenas=["dependenc"],
+    )
+
+    registros: list[tuple[str, str]] = []
+    sede_ids_serie = (
+        _limpiar_clave_id(df_sedes[col_sede_id])
+        if col_sede_id
+        else pd.Series([""] * len(df_sedes), index=df_sedes.index)
+    )
+    deps_directas = (
+        _resolver_id_dependencia(df_sedes[col_dep_directa])
+        if col_dep_directa
+        else pd.Series([float("nan")] * len(df_sedes), index=df_sedes.index)
+    )
+
+    for s_id, s_nom, d_dir in zip(sede_ids_serie, df_sedes[col_sede_nom], deps_directas):
+        s_txt = str(s_nom).strip()
+        if not s_txt or s_txt.lower() in ("nan", "none", "null", "-", "sin dato"):
+            continue
+
+        deps_asociadas: set[int] = set()
+        s_id_txt = str(s_id).strip()
+        if s_id_txt and s_id_txt in vinculos:
+            deps_asociadas |= vinculos[s_id_txt]
+        if pd.notna(d_dir) and 3001 <= int(d_dir) <= 3017:
+            deps_asociadas.add(int(d_dir))
+
+        if not deps_asociadas:
+            continue
+
+        fac_nombres = " / ".join(
+            NOMBRES_FACULTADES[d] for d in sorted(deps_asociadas) if d in NOMBRES_FACULTADES
+        )
+        if fac_nombres:
+            registros.append((s_txt, fac_nombres))
 
     if not registros:
         return pd.DataFrame(columns=["Sede", "Facultad"])
 
-    df_cat = pd.DataFrame(registros, columns=["Sede", "Facultad"]).drop_duplicates()
-    df_cat = df_cat.sort_values(by=["Sede", "Facultad"]).reset_index(drop=True)
+    df_cat = (
+        pd.DataFrame(registros, columns=["Sede", "Facultad"])
+        .drop_duplicates()
+        .sort_values(by=["Facultad", "Sede"])
+        .reset_index(drop=True)
+    )
     return df_cat
 
 
@@ -532,6 +617,7 @@ def _preparar_consumo_sedes_dependencia(
     df_sedes: pd.DataFrame | None,
     col_consumo: str,
     col_medidor: str,
+    df_historial: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     df_c = df_consumo.copy()
     df_i = df_intermedia.copy()
@@ -578,7 +664,7 @@ def _preparar_consumo_sedes_dependencia(
 
     if df_sedes is not None and not df_sedes.empty:
         df_s = df_sedes.copy()
-        sede_s_id = _resolver_columna(df_s, ["idsedes", "idsede", "id"], subcadenas=["sede"])
+        sede_s_id = _resolver_columna(df_s, ["idsedes", "idsede", "id"], subcadenas=["sede"]) or _resolver_columna(df_s, ["id"])
         sede_s_nom = _resolver_columna(
             df_s,
             ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
@@ -596,11 +682,11 @@ def _preparar_consumo_sedes_dependencia(
         if sede_i and sede_s_id and sede_s_nom:
             mapa_id = dict(
                 zip(
-                    df_s[sede_s_id].astype(str).str.strip(),
+                    _limpiar_clave_id(df_s[sede_s_id]),
                     df_s[sede_s_nom].astype(str).str.strip(),
                 )
             )
-            df_i["sede"] = df_i[sede_i].astype(str).str.strip().map(mapa_id).fillna(df_i[sede_i].astype(str).str.strip())
+            df_i["sede"] = _limpiar_clave_id(df_i[sede_i]).map(mapa_id).fillna(df_i[sede_i].astype(str).str.strip())
         elif sede_i:
             df_i["sede"] = df_i[sede_i].astype(str).str.strip()
         elif dep_s and sede_s_nom:
@@ -622,6 +708,22 @@ def _preparar_consumo_sedes_dependencia(
                 .rename(columns={sede_s_nom: "sede"})
             )
             df_i = df_i.merge(sedes_agg, left_on="_dep_id", right_on="_dep_s", how="left")
+        elif df_historial is not None and not df_historial.empty and sede_s_id and sede_s_nom:
+            col_h_sede = _resolver_columna(df_historial, ["idsedes", "idsede"], subcadenas=["sede"])
+            col_h_dep = _resolver_columna(df_historial, ["iddependencias", "iddependencia"], subcadenas=["dependenc"])
+            if col_h_sede and col_h_dep:
+                mapa_nom = dict(zip(_limpiar_clave_id(df_s[sede_s_id]), df_s[sede_s_nom].astype(str).str.strip()))
+                df_h = df_historial.copy()
+                df_h["_dep_h"] = _resolver_id_dependencia(df_h[col_h_dep])
+                df_h["sede"] = _limpiar_clave_id(df_h[col_h_sede]).map(mapa_nom)
+                sedes_h = (
+                    df_h.dropna(subset=["_dep_h", "sede"])
+                    .groupby("_dep_h", as_index=False)["sede"]
+                    .agg(lambda s: " / ".join(sorted({x.strip() for x in s if x.strip()})))
+                )
+                df_i = df_i.merge(sedes_h, left_on="_dep_id", right_on="_dep_h", how="left")
+            else:
+                return pd.DataFrame()
         else:
             return pd.DataFrame()
     elif sede_i:
@@ -1052,6 +1154,8 @@ with st.expander("Diagnóstico: tablas cargadas desde el repositorio", expanded=
         st.warning(f"Aún no se detectó {ARCHIVOS_CSV['ocupacion']} en el repositorio.")
     if "construcciones" not in mapeo:
         st.warning(f"Aún no se detectó {ARCHIVOS_CSV['construcciones']} en el repositorio.")
+    if "historial_construcciones" not in mapeo:
+        st.warning(f"Aún no se detectó {ARCHIVOS_CSV['historial_construcciones']} en el repositorio.")
     if "sedes" not in mapeo:
         st.warning(f"Aún no se detectó {ARCHIVOS_CSV['sedes']} en el repositorio.")
 
@@ -1061,6 +1165,7 @@ df_gas_raw = mapeo["consumo_gas"]
 df_int_gas = mapeo["intermedia_gas"]
 df_ocup_raw = mapeo.get("ocupacion")
 df_const_raw = mapeo.get("construcciones")
+df_hist_const_raw = mapeo.get("historial_construcciones")
 df_sedes_raw = mapeo.get("sedes")
 
 # --- Barra lateral ---
@@ -1106,7 +1211,11 @@ if opcion == "Datos Globales":
         else (pd.DataFrame(), pd.DataFrame())
     )
     df_sedes_cat = _obtener_catalogo_sedes(
-        df_sedes_raw, df_const_raw, df_int_elec, df_int_gas
+        df_sedes_raw,
+        df_hist_const_raw,
+        df_const_raw,
+        df_int_elec,
+        df_int_gas,
     )
     cant_sedes = int(df_sedes_cat["Sede"].nunique()) if not df_sedes_cat.empty else 0
 
@@ -1172,11 +1281,11 @@ if opcion == "Datos Globales":
         st.metric(
             "Sedes",
             str(cant_sedes) if cant_sedes > 0 else "Sin datos",
-            "SEDES.csv" if not df_sedes_cat.empty else "Pendiente SEDES.csv",
+            "Facultades 3001–3017" if cant_sedes > 0 else "Pendiente SEDES / Historial",
         )
         with st.expander("Ver sedes", expanded=False):
             if df_sedes_cat.empty:
-                st.info("Subí SEDES.csv para ver el listado de sedes.")
+                st.info("Subí SEDES.csv y 03.Historial Construcciones.csv para ver las sedes de las facultades.")
             else:
                 filas_sedes = "".join(
                     f"<tr><td style='padding:4px 8px;border-bottom:1px solid #262E3A;'>{row['Sede']}</td>"
@@ -1189,7 +1298,7 @@ if opcion == "Datos Globales":
                         <thead>
                             <tr style="background-color:#1F2632;">
                                 <th style="text-align:left;padding:6px 8px;">Sede</th>
-                                <th style="text-align:left;padding:6px 8px;">Facultad</th>
+                                <th style="text-align:left;padding:6px 8px;">Dependencia</th>
                             </tr>
                         </thead>
                         <tbody>{filas_sedes}</tbody>
@@ -1656,12 +1765,22 @@ elif opcion == "Cantidad de Construcciones":
                     )
                 if energia_sede.startswith("Electricidad"):
                     df_sedes_cons = _preparar_consumo_sedes_dependencia(
-                        df_elec_raw, df_int_elec, df_sedes_raw, "consumo_electricidad", "id_medidor_electricidad"
+                        df_elec_raw,
+                        df_int_elec,
+                        df_sedes_raw,
+                        "consumo_electricidad",
+                        "id_medidor_electricidad",
+                        df_historial=df_hist_const_raw,
                     )
                     unidad_sede = "kWh"
                 else:
                     df_sedes_cons = _preparar_consumo_sedes_dependencia(
-                        df_gas_raw, df_int_gas, df_sedes_raw, "consumo_gas", "id_medidor_gas"
+                        df_gas_raw,
+                        df_int_gas,
+                        df_sedes_raw,
+                        "consumo_gas",
+                        "id_medidor_gas",
+                        df_historial=df_hist_const_raw,
                     )
                     unidad_sede = "m³"
 
