@@ -375,6 +375,58 @@ def _resolver_id_dependencia(serie: pd.Series) -> pd.Series:
     return num.fillna(mapeado)
 
 
+def _obtener_catalogo_sedes(
+    df_sedes: pd.DataFrame | None,
+    df_construcciones: pd.DataFrame | None = None,
+    df_int_elec: pd.DataFrame | None = None,
+    df_int_gas: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Devuelve un DataFrame con sedes únicas (y facultad si está disponible)."""
+    registros: list[tuple[str, str]] = []
+
+    def _agregar_desde_df(df: pd.DataFrame | None) -> None:
+        if df is None or df.empty:
+            return
+        col_sede = _resolver_columna(
+            df,
+            ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
+            subcadenas=["sede"],
+        ) or _resolver_columna(
+            df,
+            ["sede", "sedes", "nombresede", "nombre_sede", "denominacion", "nombre", "descripcion"],
+        )
+        if not col_sede:
+            return
+        col_dep = _resolver_columna(
+            df,
+            ["iddependencias", "iddependencia", "dependencia", "dependencias", "idfacultad", "facultad"],
+            subcadenas=["dependenc"],
+        )
+        deps = _resolver_id_dependencia(df[col_dep]) if col_dep else pd.Series([float("nan")] * len(df), index=df.index)
+        for s_val, d_val in zip(df[col_sede], deps):
+            s_txt = str(s_val).strip()
+            if not s_txt or s_txt.lower() in ("nan", "none", "null", "-", "sin dato"):
+                continue
+            fac_txt = "—"
+            if pd.notna(d_val):
+                d_int = int(d_val)
+                if d_int in NOMBRES_FACULTADES:
+                    fac_txt = NOMBRES_FACULTADES[d_int]
+            registros.append((s_txt, fac_txt))
+
+    _agregar_desde_df(df_sedes)
+    if not registros:
+        for aux in (df_construcciones, df_int_elec, df_int_gas):
+            _agregar_desde_df(aux)
+
+    if not registros:
+        return pd.DataFrame(columns=["Sede", "Facultad"])
+
+    df_cat = pd.DataFrame(registros, columns=["Sede", "Facultad"]).drop_duplicates()
+    df_cat = df_cat.sort_values(by=["Sede", "Facultad"]).reset_index(drop=True)
+    return df_cat
+
+
 def preparar_datos(
     df_consumo: pd.DataFrame,
     df_intermedia: pd.DataFrame,
@@ -1053,6 +1105,10 @@ if opcion == "Datos Globales":
         if df_const_raw is not None and not df_const_raw.empty
         else (pd.DataFrame(), pd.DataFrame())
     )
+    df_sedes_cat = _obtener_catalogo_sedes(
+        df_sedes_raw, df_const_raw, df_int_elec, df_int_gas
+    )
+    cant_sedes = int(df_sedes_cat["Sede"].nunique()) if not df_sedes_cat.empty else 0
 
     sup_total = float(sum(SUPERFICIES_CUBIERTAS.values()))
 
@@ -1087,7 +1143,7 @@ if opcion == "Datos Globales":
             df_ocup_ok[df_ocup_ok["ano"] == anio_ocup_sel]["ocupacion_total"].sum()
         )
 
-    k1, k2, k3 = st.columns(3)
+    k1, k2, k3, k4 = st.columns(4)
 
     with k1:
         st.metric("Facultades Monitoreadas", "17", "Códigos 3001–3017")
@@ -1113,6 +1169,36 @@ if opcion == "Datos Globales":
             )
 
     with k2:
+        st.metric(
+            "Sedes",
+            str(cant_sedes) if cant_sedes > 0 else "Sin datos",
+            "SEDES.csv" if not df_sedes_cat.empty else "Pendiente SEDES.csv",
+        )
+        with st.expander("Ver sedes", expanded=False):
+            if df_sedes_cat.empty:
+                st.info("Subí SEDES.csv para ver el listado de sedes.")
+            else:
+                filas_sedes = "".join(
+                    f"<tr><td style='padding:4px 8px;border-bottom:1px solid #262E3A;'>{row['Sede']}</td>"
+                    f"<td style='padding:4px 8px;border-bottom:1px solid #262E3A;'>{row['Facultad']}</td></tr>"
+                    for _, row in df_sedes_cat.iterrows()
+                )
+                st.markdown(
+                    f"""
+                    <table style="width:100%;border-collapse:collapse;font-size:0.82rem;color:#F0F6FC;">
+                        <thead>
+                            <tr style="background-color:#1F2632;">
+                                <th style="text-align:left;padding:6px 8px;">Sede</th>
+                                <th style="text-align:left;padding:6px 8px;">Facultad</th>
+                            </tr>
+                        </thead>
+                        <tbody>{filas_sedes}</tbody>
+                    </table>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+    with k3:
         st.metric("Superficie Cubierta Total", f"{sup_total:,.0f} m²", "Base institucional")
         with st.expander("Ver superficie por facultad", expanded=False):
             sup_ordenada = sorted(
@@ -1138,7 +1224,7 @@ if opcion == "Datos Globales":
                 unsafe_allow_html=True,
             )
 
-    with k3:
+    with k4:
         if ocup_total_valor is not None:
             st.metric(
                 f"Ocupación ({anio_ocup_sel})",
@@ -1187,8 +1273,8 @@ if opcion == "Datos Globales":
                 )
 
     st.write("")
-    k4, k5 = st.columns(2)
-    with k4:
+    k5, k6 = st.columns(2)
+    with k5:
         if elec_2025 is not None:
             st.metric(
                 "Electricidad (2025)",
@@ -1199,7 +1285,7 @@ if opcion == "Datos Globales":
             st.metric("Electricidad (2019)", f"{elec_2019:,.0f} kWh")
         else:
             st.metric("Electricidad", "Sin datos")
-    with k5:
+    with k6:
         if gas_2025 is not None:
             st.metric(
                 "Gas (2025)",
@@ -1280,7 +1366,7 @@ if opcion == "Datos Globales":
         if not df_const_ok.empty
         else "Pendiente (03.Construcciones.csv)"
     )
-    estado_sedes = "Cargado" if df_sedes_raw is not None and not df_sedes_raw.empty else "Pendiente (SEDES.csv)"
+    estado_sedes = f"Cargado ({cant_sedes} sedes)" if cant_sedes > 0 else "Pendiente (SEDES.csv)"
     st.caption(
         f"Fuentes: Electricidad y Gas cargados · Ocupación: {estado_ocup} · Construcciones: {estado_const} · Sedes: {estado_sedes}."
     )
